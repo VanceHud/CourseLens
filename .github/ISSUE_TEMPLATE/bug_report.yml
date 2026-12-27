@@ -1,0 +1,62 @@
+name: 问题反馈 / Bug Report
+description: 反馈解析异常、界面溢出、登录/中继报错或平台构建问题
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！**切勿在公开 Issue 中粘贴学号密码、真实 Cookie、完整课表原始敏感报文或个人隐私截图。**
+  - type: dropdown
+    id: platform
+    attributes:
+      label: 运行平台
+      options:
+        - Web (Chrome / Safari / Edge)
+        - Android
+        - iOS (iPhone / iPad)
+        - macOS
+        - Windows
+    validations:
+      required: true
+  - type: dropdown
+    id: academic_system
+    attributes:
+      label: 教务系统类型
+      options:
+        - 演示模式 (Demo)
+        - 新正方 (ZF / jwglxt)
+        - 旧正方 (ZF_OLD / default2.aspx)
+        - 新强智 (QZ / jsxsd)
+        - 旧强智 (QZ_OLD)
+        - 不确定 / AUTO 自动探测
+    validations:
+      required: true
+  - type: input
+    id: school
+    attributes:
+      label: 所属高校（可选）
+      placeholder: 例如：青岛科技大学 / XX 大学（仅填写校名即可，勿填个人学号）
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题描述
+      description: 清晰描述实际现象与预期行为。
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 打开「设置」页并选择...
+        2. 切换到「课表 / 学业 / 课程」页...
+        3. 出现报错...
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 错误提示 / 脱敏日志 / 自检结果（可选）
+      description: 可附上「设置 -> 运行离线全链路自检」失败步骤号，或脱敏后的报错信息。
+      render: text

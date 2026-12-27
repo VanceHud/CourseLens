@@ -1,0 +1,40 @@
+# Copy this file to `.dev.vars` for local `npm run session-worker:dev` development.
+# When deploying via "Deploy to Cloudflare", Cloudflare automatically prompts for the
+# uncommented keys below and stores them as Encrypted Secrets (never committed to Git).
+# For manual CLI deployment, inject secrets via `wrangler secret put <NAME>`:
+#   npx wrangler secret put COURSELENS_API_KEY --config workers/session_gateway/wrangler.jsonc
+#   npx wrangler secret put PORTAL_URL --config workers/session_gateway/wrangler.jsonc
+#   npx wrangler secret put PORTAL_USERNAME --config workers/session_gateway/wrangler.jsonc
+#   npx wrangler secret put PORTAL_PASSWORD --config workers/session_gateway/wrangler.jsonc
+
+# Required: One or more comma-separated high-entropy API keys accepted by Bearer / X-CourseLens-Key
+COURSELENS_API_KEY=""
+
+# Required: University academic portal root URL (e.g. https://jwglxt.qust.edu.cn/jwglxt)
+PORTAL_URL=""
+
+# Student ID & portal password (if using QR-code / dynamic cookie push only, set PORTAL_PASSWORD="COOKIE_ONLY")
+PORTAL_USERNAME=""
+PORTAL_PASSWORD=""
+
+# Optional overrides (non-sensitive defaults are already set in wrangler.jsonc `vars`):
+# PORTAL_SYSTEM="auto"
+# GRAB_ENABLED="false"
+# PORTAL_CAS_URL="https://sso.example.edu.cn"
+# PORTAL_COOKIES='{"JSESSIONID":"..."}'
+# SCHOOL_ID="qust"
+# SCHOOL_NAME="青岛科技大学"
+# ALLOWED_HOSTS="jwglxt.qust.edu.cn,jwglxt2.qust.edu.cn"
+# KEEPALIVE_INTERVAL_SEC="0"
+# KEEPALIVE_MAX_IDLE_SEC="86400"
+# SESSION_VERIFY_TTL_SEC="120"
+# PROXY_CACHE_ENABLED="true"
+# CACHE_TTL_CATALOG_SEC="1800"
+# CACHE_TTL_SCHEDULE_SEC="1800"
+# CACHE_TTL_GRADES_SEC="300"
+# CACHE_TTL_EXAMS_SEC="600"
+# CACHE_TTL_PROGRESS_SEC="3600"
+# CACHE_TTL_ENROLLED_SEC="600"
+# CACHE_TTL_CLASSROOMS_SEC="120"
+# CACHE_TTL_STATIC_SEC="86400"
+# CORS_ORIGIN="*"

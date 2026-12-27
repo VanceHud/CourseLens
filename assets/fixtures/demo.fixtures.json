@@ -1,0 +1,122 @@
+[
+  {
+    "url": "https://cas.demo-school.example.edu.cn/cas/login",
+    "method": "GET",
+    "status": 200,
+    "headers": {
+      "Content-Type": [
+        "text/html; charset=UTF-8"
+      ],
+      "Set-Cookie": [
+        "JSESSIONID=demo-session; Path=/cas; Secure; HttpOnly"
+      ]
+    },
+    "body": "<!-- 正方定制 CAS 登录页的最小形态。\n     要点：真正的口令框是隐藏的 `#password`（可见的 `#ppassword` 只是给人看的），\n     提交还要带上 execution 令牌与 _eventId；表单地址自带一个版本号查询参数。 -->\n<!DOCTYPE html>\n<html lang=\"zh-CN\">\n  <head>\n    <meta charset=\"utf-8\" />\n    <title>统一身份认证平台</title>\n  </head>\n  <body id=\"login_new\">\n    <div class=\"login-page\">\n      <div class=\"login-container\">\n        <div class=\"login-form\" id=\"qcode\">\n          <form id=\"fm1\" method=\"post\" action=\"login?v=0.123456789 \">\n            <input name=\"username\" id=\"username\" type=\"text\" class=\"form-control\" autocomplete=\"off\" value=\"\" />\n            <input id=\"ppassword\" type=\"password\" class=\"form-control\" autocomplete=\"off\" value=\"\" />\n            <input name=\"password\" id=\"password\" type=\"password\" style=\"display: none;\" value=\"\" />\n            <input name=\"authcode\" id=\"authcode\" type=\"text\" class=\"form-control\" value=\"\" />\n            <input name=\"execution\" type=\"hidden\" value=\"test-execution-token-0123456789abcdef\" />\n            <input name=\"_eventId\" type=\"hidden\" value=\"submit\" />\n            <p id=\"errormsg\" class=\"error text-left\"></p>\n          </form>\n        </div>\n      </div>\n    </div>\n  </body>\n</html>\n"
+  },
+  {
+    "url": "https://cas.demo-school.example.edu.cn/cas/login?service=https%3A%2F%2Fjw.demo-school.example.edu.cn%2Fjsxsd",
+    "method": "GET",
+    "status": 200,
+    "headers": {
+      "Content-Type": [
+        "text/html; charset=UTF-8"
+      ],
+      "Set-Cookie": [
+        "JSESSIONID=demo-session; Path=/cas; Secure; HttpOnly"
+      ]
+    },
+    "body": "<!-- 正方定制 CAS 登录页的最小形态。\n     要点：真正的口令框是隐藏的 `#password`（可见的 `#ppassword` 只是给人看的），\n     提交还要带上 execution 令牌与 _eventId；表单地址自带一个版本号查询参数。 -->\n<!DOCTYPE html>\n<html lang=\"zh-CN\">\n  <head>\n    <meta charset=\"utf-8\" />\n    <title>统一身份认证平台</title>\n  </head>\n  <body id=\"login_new\">\n    <div class=\"login-page\">\n      <div class=\"login-container\">\n        <div class=\"login-form\" id=\"qcode\">\n          <form id=\"fm1\" method=\"post\" action=\"login?v=0.123456789 \">\n            <input name=\"username\" id=\"username\" type=\"text\" class=\"form-control\" autocomplete=\"off\" value=\"\" />\n            <input id=\"ppassword\" type=\"password\" class=\"form-control\" autocomplete=\"off\" value=\"\" />\n            <input name=\"password\" id=\"password\" type=\"password\" style=\"display: none;\" value=\"\" />\n            <input name=\"authcode\" id=\"authcode\" type=\"text\" class=\"form-control\" value=\"\" />\n            <input name=\"execution\" type=\"hidden\" value=\"test-execution-token-0123456789abcdef\" />\n            <input name=\"_eventId\" type=\"hidden\" value=\"submit\" />\n            <p id=\"errormsg\" class=\"error text-left\"></p>\n          </form>\n        </div>\n      </div>\n    </div>\n  </body>\n</html>\n"
+  },
+  {
+    "url": "https://cas.demo-school.example.edu.cn/cas/v2/getPubKey",
+    "method": "GET",
+    "status": 200,
+    "headers": {
+      "Content-Type": [
+        "application/json"
+      ]
+    },
+    "body": "{\"modulus\": \"b1d2af160ebaa47adfef6e4f98a6f1045bd6dc5bfba4bf427c9a653307424d955bf9bbe79a6f5444b7bb04dc8fd4d4c36063d67fbab5c6732b6a2ed6bbf6f45d\", \"exponent\": \"10001\"}"
+  },
+  {
+    "url": "https://cas.demo-school.example.edu.cn/cas/v2/getKaptchaStatus",
+    "method": "GET",
+    "status": 200,
+    "headers": {
+      "Content-Type": [
+        "text/plain"
+      ]
+    },
+    "body": "false"
+  },
+  {
+    "url": "https://cas.demo-school.example.edu.cn/cas/login?v=0.123456789",
+    "method": "POST",
+    "status": 302,
+    "headers": {
+      "Location": [
+        "https://cas.demo-school.example.edu.cn/cas/login?service=https%3A%2F%2Fjw.demo-school.example.edu.cn%2Fjsxsd"
+      ],
+      "Set-Cookie": [
+        "iPlanetDirectoryPro=SSO; Path=/; Secure"
+      ]
+    }
+  },
+  {
+    "url": "https://cas.demo-school.example.edu.cn/cas/login?service=https%3A%2F%2Fjw.demo-school.example.edu.cn%2Fjsxsd",
+    "method": "GET",
+    "status": 302,
+    "headers": {
+      "Location": [
+        "https://jw.demo-school.example.edu.cn/jsxsd"
+      ]
+    }
+  },
+  {
+    "url": "https://jw.demo-school.example.edu.cn/jsxsd",
+    "method": "GET",
+    "status": 200,
+    "headers": {
+      "Content-Type": [
+        "text/html; charset=UTF-8"
+      ],
+      "Set-Cookie": [
+        "JSESSIONID=academic; Path=/jsxsd; Secure"
+      ]
+    },
+    "body": "<input name=\"xh\" value=\"20250000\"><input name=\"xm\" value=\"演示同学\">"
+  },
+  {
+    "url": "https://jw.demo-school.example.edu.cn/jsxsd/xskbcx",
+    "method": "GET",
+    "status": 200,
+    "headers": {
+      "Content-Type": [
+        "text/html; charset=UTF-8"
+      ]
+    },
+    "body": "<table>\n  <tr><th>节次</th><th>星期一</th><th>星期二</th><th>星期三</th><th>星期四</th><th>星期五</th></tr>\n  <tr><td>1-2</td>\n      <td>高等数学<br>周一第1-2节{第1-16周}<br>王老师<br>教一101</td>\n      <td>大学物理<br>周二第1-2节{第1-16周(单)}<br>李老师<br>教二202</td>\n      <td></td><td></td><td></td></tr>\n  <tr><td>3-4</td>\n      <td></td>\n      <td></td>\n      <td>程序设计<br>周三第3-4节{第1-8周}<br>张老师<br>机房301</td>\n      <td>大学英语<br>周四第3-4节{第1-16周}<br>赵老师<br>教三105</td>\n      <td></td></tr>\n  <tr><td>5-6</td>\n      <td></td><td></td><td></td>\n      <td>体育<br>周四第5-6节{第1-16周(双)}<br>孙老师<br>体育馆</td>\n      <td></td></tr>\n</table>"
+  },
+  {
+    "url": "https://jw.demo-school.example.edu.cn/jsxsd/cjcx",
+    "method": "GET",
+    "status": 200,
+    "headers": {
+      "Content-Type": [
+        "text/html; charset=UTF-8"
+      ]
+    },
+    "body": "<table>\n  <tr><th>课程名称</th><th>学分</th><th>成绩</th><th>绩点</th><th>学年学期</th></tr>\n  <tr><td>高等数学</td><td>5.0</td><td>92</td><td>4.2</td><td>2025-2026-1</td></tr>\n  <tr><td>大学物理</td><td>3.5</td><td>85</td><td>3.5</td><td>2025-2026-1</td></tr>\n  <tr><td>程序设计</td><td>4.0</td><td>78</td><td>2.8</td><td>2025-2026-1</td></tr>\n  <tr><td>大学英语</td><td>3.0</td><td>优秀</td><td>4.5</td><td>2025-2026-1</td></tr>\n  <tr><td>体育</td><td>1.0</td><td>合格</td><td>3.0</td><td>2025-2026-1</td></tr>\n</table>\n<div>平均学分绩点：3.66 已获学分：16.5</div>"
+  },
+  {
+    "url": "https://jw.demo-school.example.edu.cn/jsxsd/xskscx",
+    "method": "GET",
+    "status": 200,
+    "headers": {
+      "Content-Type": [
+        "text/html; charset=UTF-8"
+      ]
+    },
+    "body": "<table>\n  <tr><th>课程名称</th><th>考试场次</th><th>考试时间</th><th>考试校区</th><th>考场</th><th>座位号</th><th>授课教师</th></tr>\n  <tr><td>高等数学</td><td>期末考试</td><td>2026-01-05 09:00-11:00</td><td>主校区</td><td>教一101</td><td>12</td><td>王老师</td></tr>\n  <tr><td>程序设计</td><td>期末考试</td><td>2026-01-07 14:00-16:00</td><td>主校区</td><td>机房301</td><td>7</td><td>张老师</td></tr>\n</table>"
+  }
+]

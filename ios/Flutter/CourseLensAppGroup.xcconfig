@@ -1,0 +1,13 @@
+// Shared parameterized App Group & host bundle identifier configuration for
+// CourseLens iOS (Runner) and CourseLensWidgets.
+//
+// Forks can override COURSELENS_BASE_BUNDLE_ID in one place to keep Runner,
+// CourseLensWidgets, and both entitlements aligned. AltStore / SideStore
+// re-signing automatically remaps matching App Groups.
+
+FLUTTER_BUILD_NAME = 1.0.0
+FLUTTER_BUILD_NUMBER = 1
+#include? "Generated.xcconfig"
+
+COURSELENS_BASE_BUNDLE_ID = dev.courselens.courselens
+APP_GROUP_ID = group.$(COURSELENS_BASE_BUNDLE_ID)

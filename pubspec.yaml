@@ -1,0 +1,55 @@
+name: courselens
+description: 跨 Web / Android / Windows / macOS / iOS 的高校教务客户端
+publish_to: "none"
+version: 1.2.6+17
+
+environment:
+  sdk: ^3.11.0
+  flutter: ">=3.41.0"
+
+dependencies:
+  charset: ^2.0.1
+  ffi: ^2.2.0
+  file_selector: ^1.1.0
+  flutter:
+    sdk: flutter
+  flutter_foreground_task: ^10.0.0
+  flutter_inappwebview: ^6.1.5
+  flutter_local_notifications: ^22.3.3
+  flutter_localizations:
+    sdk: flutter
+  flutter_secure_storage: ^10.3.4
+  html: ^0.15.7
+  http: ^1.6.0
+  http_parser: ^4.1.2
+  launch_at_startup: ^0.5.1
+  lucide_icons_flutter: ^3.1.25
+  package_info_plus: ^9.0.1
+  provider: ^6.1.5+1
+  share_plus: ^12.0.2
+  shared_preferences: ^2.5.6
+  timezone: ^0.11.2
+  tray_manager: ^0.5.3
+  wakelock_plus: ^1.5.2
+  web: ^1.1.1
+  window_manager: ^0.5.2
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+  test: any
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/fixtures/demo.fixtures.json
+    - assets/fixtures/qust-native.fixtures.json
+    - assets/brand/brand_mark.png
+    - assets/brand/brand_mark_dark.png
+    - assets/brand/tray_icon.png
+    - assets/brand/tray_icon_dark.png
+    - assets/brand/tray_icon_light.ico
+    - assets/brand/tray_icon_dark.ico
+  shaders:
+    - shaders/liquid_glass.frag

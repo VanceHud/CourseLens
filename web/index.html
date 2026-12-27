@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <base href="$FLUTTER_BASE_HREF">
+
+  <meta charset="UTF-8">
+  <meta content="IE=Edge" http-equiv="X-UA-Compatible">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="CourseLens — 跨平台高校教务课表、成绩与选课客户端">
+  <meta name="theme-color" content="#F2F2F7" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+
+  <!-- iOS meta tags & icons -->
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="CourseLens">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+
+  <!-- Favicon (明暗自适应 + 默认回退) -->
+  <link rel="icon" type="image/png" sizes="32x32" href="favicon-light.png" media="(prefers-color-scheme: light)">
+  <link rel="icon" type="image/png" sizes="32x32" href="favicon-dark.png" media="(prefers-color-scheme: dark)">
+  <link rel="icon" type="image/png" sizes="192x192" href="icons/Icon-192.png" media="(prefers-color-scheme: light)">
+  <link rel="icon" type="image/png" sizes="192x192" href="icons/Icon-dark-192.png" media="(prefers-color-scheme: dark)">
+  <link rel="icon" type="image/x-icon" href="favicon.ico">
+
+  <title>CourseLens</title>
+  <link rel="manifest" href="manifest.json">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      background-color: #F2F2F7;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Microsoft YaHei", sans-serif;
+    }
+    #cl-boot-splash {
+      position: fixed;
+      inset: 0;
+      z-index: 9999;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      background-color: #F2F2F7;
+      color: #1C1C1E;
+      transition: opacity 0.22s ease-out;
+      pointer-events: none;
+    }
+    #cl-boot-splash.cl-hide {
+      opacity: 0;
+    }
+    .cl-boot-spinner {
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      border: 2.5px solid rgba(0, 122, 255, 0.18);
+      border-top-color: #007AFF;
+      animation: cl-spin 0.78s linear infinite;
+    }
+    .cl-boot-title {
+      font-size: 14px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      opacity: 0.78;
+    }
+    @keyframes cl-spin {
+      to { transform: rotate(360deg); }
+    }
+    @media (prefers-color-scheme: dark) {
+      html, body, #cl-boot-splash {
+        background-color: #000000;
+        color: #F5F5F7;
+      }
+      .cl-boot-spinner {
+        border-color: rgba(10, 132, 255, 0.24);
+        border-top-color: #0A84FF;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div id="cl-boot-splash" aria-label="CourseLens loading">
+    <div class="cl-boot-spinner" role="progressbar"></div>
+    <div class="cl-boot-title">CourseLens</div>
+  </div>
+  <script>
+    (function () {
+      var dismissed = false;
+      function dismissSplash() {
+        if (dismissed) return;
+        dismissed = true;
+        var el = document.getElementById('cl-boot-splash');
+        if (!el) return;
+        el.classList.add('cl-hide');
+        setTimeout(function () { if (el.parentNode) el.parentNode.removeChild(el); }, 260);
+      }
+      window.addEventListener('flutter-first-frame', dismissSplash, { once: true });
+      var observer = new MutationObserver(function () {
+        if (document.querySelector('flutter-view, flt-glass-pane')) {
+          observer.disconnect();
+          requestAnimationFrame(dismissSplash);
+        }
+      });
+      observer.observe(document.body, { childList: true });
+      setTimeout(dismissSplash, 15000);
+    })();
+  </script>
+  <script src="flutter_bootstrap.js" async></script>
+</body>
+</html>

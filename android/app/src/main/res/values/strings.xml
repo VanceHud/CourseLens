@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_next_class_label">下节课</string>
+    <string name="widget_next_class_description">实时显示正在上课进度或下一节课倒计时与教室</string>
+    <string name="widget_today_schedule_label">今日课表</string>
+    <string name="widget_today_schedule_description">查看今日课程安排、教学周与最近考试，课后自动预告明日课程</string>
+    <string name="widget_week_grid_label">本周课表</string>
+    <string name="widget_week_grid_description">桌面迷你周课表网格，一眼总览本周全部课程</string>
+    <string name="widget_exam_countdown_label">考试倒计时</string>
+    <string name="widget_exam_countdown_description">高亮显示最近考试倒计时天数、时间、考场与座位号</string>
+</resources>

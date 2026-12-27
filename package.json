@@ -1,0 +1,18 @@
+{
+  "name": "courselens",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "build": "bash tools/cf_workers_build.sh",
+    "deploy": "node tools/cf_deploy.mjs",
+    "session-worker:dev": "wrangler dev --config workers/session_gateway/wrangler.jsonc",
+    "session-worker:deploy": "wrangler deploy --config workers/session_gateway/wrangler.jsonc",
+    "session-worker:test": "node --test workers/session_gateway/test/*.test.mjs",
+    "cli-auth:gen": "node tools/gen_cli_auth_html.mjs",
+    "cli-auth:check": "node tools/gen_cli_auth_html.mjs --check"
+  },
+  "devDependencies": {
+    "wrangler": "^4.162.0"
+  }
+}

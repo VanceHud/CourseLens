@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 安全漏洞私密报告 (Security Advisory)
+    url: https://github.com/VanceHud/CourseLens/security/advisories/new
+    about: 如发现 SSRF、白名单绕过、凭据泄露等安全问题，请勿公开提交 Issue，请通过此链接私密报告。
+  - name: 阅读文档与常见问题 (Docs)
+    url: https://github.com/VanceHud/CourseLens/tree/main/docs
+    about: 查看架构设计、7 条安全红线、Web 无状态中继部署与高校适配指南。

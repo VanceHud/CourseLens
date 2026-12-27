@@ -1,0 +1,147 @@
+name: Build All 5 Platforms (Web, Android, Windows, macOS, iOS)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+env:
+  FLUTTER_VERSION: "3.41.9"
+  # Flutter >= 3.50.1 fixes multi-threaded Skwasm FreeType race/freeze under COOP/COEP (flutter/flutter#193695).
+  WEB_FLUTTER_VERSION: "3.50.2"
+
+jobs:
+  analyze-and-test:
+    name: Analyze & Test (Pure Dart Core + Relay + UI)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: dart analyze --fatal-infos
+      - run: flutter test
+
+  test-workers:
+    name: Test Cloudflare Session Gateway & Stateless Relay
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+      - run: npm run cli-auth:check
+      - run: npm run session-worker:test
+
+  build-web:
+    name: Build Web (Wasm + JS)
+    needs: analyze-and-test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.WEB_FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter build web --wasm --release --no-web-resources-cdn
+      - run: node tools/optimize_web_build.mjs
+      - uses: actions/upload-artifact@v6
+        continue-on-error: true
+        with:
+          name: courselens-web
+          path: build/web
+          retention-days: 3
+
+  build-android:
+    name: Build Android APK
+    needs: analyze-and-test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v5
+        with:
+          distribution: zulu
+          java-version: "17"
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter build apk --release
+      - uses: actions/upload-artifact@v6
+        continue-on-error: true
+        with:
+          name: courselens-android-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
+          retention-days: 3
+
+  build-windows:
+    name: Build Windows Desktop
+    needs: analyze-and-test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: NuGet/setup-nuget@v3
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - name: Build Windows Release
+        env:
+          CMAKE_POLICY_VERSION_MINIMUM: "3.5"
+        run: flutter build windows --release
+      - uses: actions/upload-artifact@v6
+        continue-on-error: true
+        with:
+          name: courselens-windows-x64
+          path: build/windows/x64/runner/Release
+          retention-days: 3
+
+  build-macos:
+    name: Build macOS Desktop
+    needs: analyze-and-test
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter build macos --release
+      - name: Archive macOS App Bundle (preserve framework symlinks)
+        run: >-
+          ditto -c -k --sequesterRsrc --keepParent
+          build/macos/Build/Products/Release/CourseLens.app
+          build/macos/Build/Products/Release/CourseLens-macos.zip
+      - uses: actions/upload-artifact@v6
+        continue-on-error: true
+        with:
+          name: courselens-macos
+          path: build/macos/Build/Products/Release/CourseLens-macos.zip
+          retention-days: 3
+
+  build-ios:
+    name: Build iOS (No Codesign)
+    needs: analyze-and-test
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter build ios --release --no-codesign

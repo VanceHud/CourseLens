@@ -1,0 +1,7 @@
+# Auto detect text files and perform LF normalization
+* text=auto
+
+# /cli-auth page source and generated constants must stay LF for byte parity
+relay/cli_auth.html text eol=lf
+relay/cli_auth_html.js text eol=lf
+tools/cli_auth_html.g.dart text eol=lf

@@ -1,0 +1,29 @@
+name: 功能建议 / 高校适配请求
+description: 提交新功能想法，或请求适配新的高校教务模板 / 作息预设
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: category
+    attributes:
+      label: 请求类型
+      options:
+        - 高校教务 / 校园作息预设适配
+        - 新功能 / UI 体验改进
+        - Web 中继 / 部署能力增强
+        - 文档或测试完善
+    validations:
+      required: true
+  - type: textarea
+    id: background
+    attributes:
+      label: 需求背景与目标
+      description: 说明希望解决什么问题，或希望适配哪所高校的哪种教务/认证方式（如新正方 + CAS）。
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: 补充细节（如页面特征、接口路径等）
+      description: |
+        若是高校适配，请务必对 HTML/JSON 样本脱敏（移除姓名、学号、Cookie、Token）后再分享，切勿直接上传账号凭据。

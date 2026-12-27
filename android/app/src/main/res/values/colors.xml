@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="widget_surface">#FFFFFFFF</color>
+    <color name="widget_surface_variant">#FFF3F4F6</color>
+    <color name="widget_card_stroke">#FFE4E6EB</color>
+    <color name="widget_accent">#FF2C52B5</color>
+    <color name="widget_accent_container">#FFEAF0FB</color>
+    <color name="widget_on_accent_container">#FF1D3575</color>
+    <color name="widget_text_primary">#FF121418</color>
+    <color name="widget_text_secondary">#FF5B616E</color>
+    <color name="widget_text_muted">#FF8D94A2</color>
+    <color name="widget_divider">#FFE4E6EB</color>
+    <color name="widget_exam_accent">#FFB56B14</color>
+    <color name="widget_exam_container">#FFF7EFE2</color>
+    <color name="widget_on_exam_container">#FF7D480B</color>
+    <color name="widget_urgent_accent">#FFC43A3A</color>
+    <color name="widget_urgent_container">#FFFAEAEA</color>
+    <color name="widget_on_urgent_container">#FF8C2525</color>
+    <color name="widget_live_accent">#FF1E7A56</color>
+    <color name="widget_live_container">#FFEAF4F0</color>
+    <color name="widget_on_live_container">#FF15573D</color>
+    <color name="widget_progress_track">#FFE4E6EB</color>
+    <color name="widget_grid_line">#FFE4E6EB</color>
+    <color name="widget_today_col_tint">#142C52B5</color>
+</resources>

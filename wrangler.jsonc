@@ -1,0 +1,35 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "courselens",
+  "main": "./relay/cloudflare_worker.js",
+  "compatibility_date": "2026-09-23",
+  "compatibility_flags": ["nodejs_compat"],
+  // Preserve runtime environment variables configured in Cloudflare Dashboard (e.g. CORS_ORIGIN).
+  "keep_vars": true,
+  "ratelimits": [
+    {
+      "name": "RELAY_RATE_LIMIT",
+      "namespace_id": "17001",
+      "simple": { "limit": 120, "period": 60 }
+    }
+  ],
+  "assets": {
+    "directory": "./build/web",
+    "binding": "ASSETS",
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/health", "/cli-auth", "/cli-auth/", "/v1/*"]
+  },
+  "observability": {
+    "enabled": true,
+    "redact_query_string": true,
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1
+    },
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 0.05
+    }
+  }
+}
