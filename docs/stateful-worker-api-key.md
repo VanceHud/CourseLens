@@ -56,7 +56,7 @@ flowchart LR
 # 安装 Wrangler 依赖（首次）
 npm ci
 
-# 运行有状态 Worker 离线全链路单元测试（Node >= 22）
+# 运行有状态 Worker 离线全链路单元测试（Node >= 22.19.0，Wrangler 4.173+ 的启动最低版本）
 npm run session-worker:test
 
 # 复制本地开发环境变量模板并填入测试配置（已加入 .gitignore）

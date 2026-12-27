@@ -12,6 +12,9 @@
   "devDependencies": {
     "wrangler": "^4.177.0"
   },
+  "engines": {
+    "node": ">=22.19.0"
+  },
   "cloudflare": {
     "bindings": {
       "COURSELENS_API_KEY": {

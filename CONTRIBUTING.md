@@ -6,7 +6,7 @@
 
 - **Flutter SDK**: `>= 3.41.0`（仓库 CI 固定使用 `3.41.9`，参见 [`.github/workflows/build-all-platforms.yml`](.github/workflows/build-all-platforms.yml)）
 - **Dart SDK**: `^3.11.0`
-- **Node.js**（可选，用于运行 Cloudflare Worker 单元测试与 Web 打包脚本）: `>= 22`
+- **Node.js**（可选，用于运行 Cloudflare Worker 单元测试与 Web 打包脚本）: `>= 22.19.0`（Wrangler 4.173+ 的启动最低版本）
 
 ```bash
 flutter pub get

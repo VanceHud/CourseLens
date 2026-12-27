@@ -93,7 +93,7 @@
 
 - **Flutter SDK**：`>= 3.41.0`（CI 分析与原生构建固定 `3.41.9`；Web Wasm 构建固定 `3.50.2` 以启用多线程 Skwasm 竞态修复 `flutter/flutter#193695`）
 - **Dart SDK**：`^3.11.0`
-- **Node.js**（可选，用于运行 Cloudflare Worker 单测与 Web 打包优化脚本）：`>= 22`
+- **Node.js**（可选，用于运行 Cloudflare Worker 单测与 Web 打包优化脚本）：`>= 22.19.0`（Wrangler 4.173+ 的启动最低版本）
 
 ### 安装依赖与运行测试
 
@@ -107,7 +107,7 @@ dart analyze --fatal-infos
 # 3. 运行全量自动化测试（Core + Relay + CLI + UI 流程 + 28 步自检）
 flutter test
 
-# 4. 运行 Cloudflare Worker 与 /cli-auth 生成校验（Node >= 22）
+# 4. 运行 Cloudflare Worker 与 /cli-auth 生成校验（Node >= 22.19.0）
 npm run cli-auth:check && npm run session-worker:test
 
 # 5. 启动应用（默认进入离线演示模式；如需启用抢课页可附加 --dart-define=ENABLE_GRAB_COURSE=true）
