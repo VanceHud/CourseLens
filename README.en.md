@@ -82,7 +82,7 @@ See [`docs/security.md`](docs/security.md) for detailed explanations and test re
 
 - **Flutter SDK**: `>= 3.41.0` (CI pins `3.41.9` for analysis/tests & native builds; `3.50.2` for Web Wasm Skwasm builds with `flutter/flutter#193695`)
 - **Dart SDK**: `^3.11.0`
-- **Node.js** *(optional, for Cloudflare Worker tests & Web build optimization)*: `>= 22`
+- **Node.js** *(optional, for Cloudflare Worker tests & Web build optimization)*: `>= 22.19.0` (minimum enforced by Wrangler 4.173+)
 
 ### Setup, Analysis & Tests
 
@@ -96,7 +96,7 @@ dart analyze --fatal-infos
 # Run full Flutter test suite (Core + Relay + CLI + UI flows + 28-step self-test)
 flutter test
 
-# Run Cloudflare Worker & /cli-auth checks (Node >= 22)
+# Run Cloudflare Worker & /cli-auth checks (Node >= 22.19.0)
 npm run cli-auth:check && npm run session-worker:test
 
 # Launch the app (starts in offline Demo mode; add --dart-define=ENABLE_GRAB_COURSE=true to show the Grab tab)

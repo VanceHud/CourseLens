@@ -369,7 +369,7 @@ private func macColorFromArgb(_ argb: Int) -> NSColor {
   let r = CGFloat((argb >> 16) & 0xFF) / 255.0
   let g = CGFloat((argb >> 8) & 0xFF) / 255.0
   let b = CGFloat(argb & 0xFF) / 255.0
-  return NSColor(sRed: r, green: g, blue: b, alpha: a)
+  return NSColor(srgbRed: r, green: g, blue: b, alpha: a)
 }
 
 /// PlatformView factory for `'courselens/native_glass_view'` backing top-level shell & toolbar chrome.
