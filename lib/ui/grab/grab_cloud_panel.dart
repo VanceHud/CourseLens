@@ -203,15 +203,15 @@ class GrabCloudTasksPanel extends StatelessWidget {
               icon: LucideIcons.cloudUpload,
               title: '云端抢课队列为空',
               subtitle: localSnapshot.taskCount > 0
-                  ? '本机队列已有 ${localSnapshot.taskCount} 项候选志愿，一键同步即可由云端 Durable Object 托管轮询'
-                  : '先在「课程」页将教学班加入队列，再同步至云端开启无人值守抢课',
+                  ? '本机队列已有 ${localSnapshot.taskCount} 项候选志愿，一键合并同步即可由云端 Durable Object 托管轮询（仅云端任务将被保留）'
+                  : '先在「课程」页将教学班加入队列，再合并同步至云端开启无人值守抢课',
               action: localSnapshot.taskCount > 0
                   ? FilledButton.tonalIcon(
                       onPressed: busy
                           ? null
                           : () => controller.syncLocalGrabQueueToCloud(),
                       icon: const Icon(LucideIcons.cloudUpload, size: 15),
-                      label: Text('同步本机 ${localSnapshot.taskCount} 项到云端'),
+                      label: Text('合并同步本机 ${localSnapshot.taskCount} 项到云端'),
                     )
                   : FilledButton.tonalIcon(
                       onPressed: () =>

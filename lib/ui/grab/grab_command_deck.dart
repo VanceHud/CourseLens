@@ -585,11 +585,12 @@ class GrabCommandDeck extends StatelessWidget {
               label: const Text('云端单拍推进'),
             ),
             OutlinedButton.icon(
+              key: const Key('grab-merge-sync-cloud-btn'),
               onPressed: (busy || localSnapshot.taskCount == 0)
                   ? null
                   : () => controller.syncLocalGrabQueueToCloud(),
               icon: const Icon(LucideIcons.cloudUpload, size: 15),
-              label: Text('同步本地队列到云端（${localSnapshot.taskCount}）'),
+              label: Text('合并同步到云端（${localSnapshot.taskCount}）'),
             ),
             OutlinedButton.icon(
               onPressed: () => showCloudTasksSheet(context),

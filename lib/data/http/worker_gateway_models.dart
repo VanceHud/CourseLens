@@ -450,7 +450,24 @@ class CloudGrabTaskView {
   final List<CloudGrabTargetView> targets;
 
   /// 将客户端本地 [GrabTask] 转为可上传至 `/v1/grab/queue` 的 JSON 对象。
-  static Map<String, Object?> payloadFromLocalTask(GrabTask task) {
+  static Map<String, Object?> payloadFromLocalTask(
+    GrabTask task, {
+    CloudGrabTaskView? existingCloudTask,
+    bool resetOutcomes = false,
+  }) {
+    final existingTargetsById = <String, CloudGrabTargetView>{};
+    final existingTargetsBySection = <String, CloudGrabTargetView>{};
+    if (existingCloudTask != null && !resetOutcomes) {
+      for (final ct in existingCloudTask.targets) {
+        final cid = ct.id.trim();
+        if (cid.isNotEmpty) existingTargetsById[cid] = ct;
+        if (ct.teachingClassId.trim().isNotEmpty) {
+          existingTargetsBySection['${ct.courseCode.trim()}::${ct.teachingClassId.trim()}'] =
+              ct;
+        }
+      }
+    }
+
     final targetsPayload = <Map<String, Object?>>[];
     for (var i = 0; i < task.targets.length; i++) {
       final t = task.targets[i];
@@ -460,8 +477,21 @@ class CloudGrabTaskView {
               rawScope == 'auto')
           ? ''
           : rawScope;
+      final targetId =
+          '${task.id}-${t.teachingClassId.isNotEmpty ? t.teachingClassId : t.courseId}-${i + 1}';
+      final matchedCloudTarget = existingTargetsById[targetId] ??
+          existingTargetsBySection['${t.courseId.trim()}::${t.teachingClassId.trim()}'];
+      final preserveProtectedOutcome = matchedCloudTarget != null &&
+          (matchedCloudTarget.outcome == 'NEEDS_CONFIRMATION' ||
+              matchedCloudTarget.outcome == 'SUCCEEDED' ||
+              matchedCloudTarget.outcome == 'ALREADY_SELECTED');
+      final updatedAtMs = matchedCloudTarget?.updatedAt == null
+          ? null
+          : DateTime.tryParse(matchedCloudTarget!.updatedAt!)
+              ?.millisecondsSinceEpoch;
+
       targetsPayload.add(<String, Object?>{
-        'id': '${task.id}-${t.teachingClassId.isNotEmpty ? t.teachingClassId : t.courseId}-${i + 1}',
+        'id': targetId,
         'courseCode': t.courseId,
         'courseName': task.name,
         'teachingClassId': t.teachingClassId,
@@ -469,17 +499,78 @@ class CloudGrabTaskView {
         'teacher': t.teacher,
         'timeSlot': t.timeSlot,
         'priority': t.priority > 0 ? t.priority : (i + 1),
+        if (preserveProtectedOutcome) ...<String, Object?>{
+          'outcome': matchedCloudTarget.outcome,
+          'attempts': matchedCloudTarget.attempts,
+          'confirmations': matchedCloudTarget.confirmations,
+          'resolvedSectionId': matchedCloudTarget.resolvedSectionId,
+          'lastMessage': matchedCloudTarget.lastMessage,
+          'updatedAtMs': ?updatedAtMs,
+        },
       });
     }
+
+    final existingLastRunAtMs =
+        (existingCloudTask != null && !resetOutcomes && existingCloudTask.lastRunAt != null)
+            ? DateTime.tryParse(existingCloudTask.lastRunAt!)
+                ?.millisecondsSinceEpoch
+            : null;
+    final existingSummary = (existingCloudTask != null &&
+            !resetOutcomes &&
+            existingCloudTask.lastSummary.isNotEmpty)
+        ? existingCloudTask.lastSummary
+        : null;
+
     return <String, Object?>{
-      'id': task.id,
+      'id': task.id.trim(),
       'name': task.name,
       'mode': task.mode.name,
       if (task.startAtEpochSeconds != null)
         'startAtEpochSeconds': task.startAtEpochSeconds,
       'requireExactMatch': task.requireExactMatch,
       'enabled': task.enabled,
+      'lastRunAtMs': ?existingLastRunAtMs,
+      'lastSummary': ?existingSummary,
       'targets': targetsPayload,
+    };
+  }
+
+  /// 将云端已有任务完整回传为 `/v1/grab/queue` 载荷（保留所有字段、定时配置、运行状态与历史元数据）。
+  static Map<String, Object?> payloadFromCloudTask(CloudGrabTaskView task) {
+    final lastRunAtMs = task.lastRunAt == null
+        ? null
+        : DateTime.tryParse(task.lastRunAt!)?.millisecondsSinceEpoch;
+    return <String, Object?>{
+      'id': task.id.trim(),
+      'name': task.name,
+      'mode': task.mode,
+      if (task.startAtEpochSeconds != null)
+        'startAtEpochSeconds': task.startAtEpochSeconds,
+      'requireExactMatch': task.requireExactMatch,
+      'enabled': task.enabled,
+      'lastRunAtMs': ?lastRunAtMs,
+      if (task.lastSummary.isNotEmpty) 'lastSummary': task.lastSummary,
+      'targets': task.targets.map((t) {
+        final updatedAtMs = t.updatedAt == null
+            ? null
+            : DateTime.tryParse(t.updatedAt!)?.millisecondsSinceEpoch;
+        return <String, Object?>{
+          'id': t.id,
+          'courseCode': t.courseCode,
+          'courseName': t.courseName,
+          'teachingClassId': t.teachingClassId,
+          'resolvedSectionId': t.resolvedSectionId,
+          'scopeId': t.scopeId,
+          'teacher': t.teacher,
+          'timeSlot': t.timeSlot,
+          'priority': t.priority,
+          'outcome': t.outcome,
+          'attempts': t.attempts,
+          'confirmations': t.confirmations,
+          'lastMessage': t.lastMessage,
+          'updatedAtMs': ?updatedAtMs,
+        };
+      }).toList(growable: false),
     };
   }
 
@@ -514,6 +605,23 @@ class CloudGrabTaskView {
       targets: targets,
     );
   }
+}
+
+/// 本机队列与云端任务合并同步结果（保留仅云端任务并统计变更项）。
+class CloudGrabMergeResult {
+  const CloudGrabMergeResult({
+    required this.tasksPayload,
+    required this.updatedCount,
+    required this.addedCount,
+    required this.preservedCloudOnlyCount,
+  });
+
+  final List<Map<String, Object?>> tasksPayload;
+  final int updatedCount;
+  final int addedCount;
+  final int preservedCloudOnlyCount;
+
+  int get totalCount => tasksPayload.length;
 }
 
 /// 云端无人值守抢课全局状态快照（`GET /v1/grab`）。
@@ -561,6 +669,78 @@ class CloudGrabSnapshot {
         'maxAttemptsPerTarget': maxAttemptsPerTarget,
         if (resetOutcomes) 'resetOutcomes': true,
         'tasks': tasks.map(CloudGrabTaskView.payloadFromLocalTask).toList(),
+      };
+
+  /// 按任务唯一键 `id`（与 Worker `applyGrabQueueUpdate` 一致）合并本机队列与云端最新任务列表：
+  /// - 同 `id` 任务：应用本机最新配置（定时/模式/开关/目标），并保留受保护的云端运行态；
+  /// - 仅本机任务：纳入合并队列；
+  /// - 仅云端任务：完整原样保留（不静默删除，不丢字段/状态/定时配置）。
+  static CloudGrabMergeResult mergeLocalAndCloudTasks({
+    required List<GrabTask> localTasks,
+    required List<CloudGrabTaskView> cloudTasks,
+    bool resetOutcomes = false,
+  }) {
+    final cloudById = <String, CloudGrabTaskView>{};
+    for (final ct in cloudTasks) {
+      final key = ct.id.trim();
+      if (key.isNotEmpty && !cloudById.containsKey(key)) {
+        cloudById[key] = ct;
+      }
+    }
+
+    final merged = <Map<String, Object?>>[];
+    final seenIds = <String>{};
+    var updatedCount = 0;
+    var addedCount = 0;
+
+    for (final local in localTasks) {
+      final key = local.id.trim();
+      if (key.isEmpty || !seenIds.add(key)) continue;
+      final existing = cloudById[key];
+      if (existing != null) {
+        updatedCount++;
+      } else {
+        addedCount++;
+      }
+      merged.add(
+        CloudGrabTaskView.payloadFromLocalTask(
+          local,
+          existingCloudTask: existing,
+          resetOutcomes: resetOutcomes,
+        ),
+      );
+    }
+
+    var preservedCloudOnlyCount = 0;
+    for (final cloud in cloudTasks) {
+      final key = cloud.id.trim();
+      if (key.isEmpty || !seenIds.add(key)) continue;
+      preservedCloudOnlyCount++;
+      merged.add(CloudGrabTaskView.payloadFromCloudTask(cloud));
+    }
+
+    return CloudGrabMergeResult(
+      tasksPayload: List<Map<String, Object?>>.unmodifiable(merged),
+      updatedCount: updatedCount,
+      addedCount: addedCount,
+      preservedCloudOnlyCount: preservedCloudOnlyCount,
+    );
+  }
+
+  /// 构造合并同步后的 `/v1/grab/queue` 完整请求载荷。
+  static Map<String, Object?> mergedQueuePayload({
+    required CloudGrabMergeResult merged,
+    int pollIntervalSec = 2,
+    int scavengeIntervalSec = 10,
+    int maxAttemptsPerTarget = 0,
+    bool resetOutcomes = false,
+  }) =>
+      <String, Object?>{
+        'pollIntervalSec': pollIntervalSec,
+        'scavengeIntervalSec': scavengeIntervalSec,
+        'maxAttemptsPerTarget': maxAttemptsPerTarget,
+        if (resetOutcomes) 'resetOutcomes': true,
+        'tasks': merged.tasksPayload,
       };
 
   Map<String, Object?> toJson() => <String, Object?>{

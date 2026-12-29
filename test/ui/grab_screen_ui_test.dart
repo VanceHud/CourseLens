@@ -860,5 +860,242 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+
+    testWidgets(
+      'cloud merge sync UI updates copy, preserves cloud-only Physics task, and aborts cleanly when remote fetch fails',
+      (WidgetTester tester) async {
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(1280, 900);
+
+        final rawAssets = <String, Uint8List>{
+          'assets/fixtures/demo.fixtures.json':
+              File('assets/fixtures/demo.fixtures.json').readAsBytesSync(),
+        };
+
+        var failGrabGet = false;
+        var putCalls = 0;
+        List<Map<String, Object?>> lastPutTasks = const <Map<String, Object?>>[];
+        var cloudTasks = <Map<String, Object?>>[
+          <String, Object?>{
+            'id': 'task-MATH101-S1',
+            'taskId': 'grab:task-MATH101-S1',
+            'name': '高等数学（01班）',
+            'mode': 'IMMEDIATE',
+            'enabled': true,
+            'done': false,
+            'lastSummary': '排队待命',
+            'targets': <Map<String, Object?>>[
+              <String, Object?>{
+                'id': 'task-MATH101-S1-S1-1',
+                'courseCode': 'MATH101',
+                'courseName': '高等数学（01班）',
+                'teachingClassId': 'S1',
+                'outcome': 'PENDING',
+              },
+            ],
+          },
+          <String, Object?>{
+            'id': 'task-PHYS201-P1',
+            'taskId': 'grab:task-PHYS201-P1',
+            'name': '大学物理（仅云端）',
+            'mode': 'SCAVENGE',
+            'enabled': true,
+            'done': false,
+            'lastSummary': '持续监控余量中',
+            'targets': <Map<String, Object?>>[
+              <String, Object?>{
+                'id': 'task-PHYS201-P1-P1-1',
+                'courseCode': 'PHYS201',
+                'courseName': '大学物理（仅云端）',
+                'teachingClassId': 'P1',
+                'outcome': 'NO_CAPACITY',
+              },
+            ],
+          },
+        ];
+
+        final mockClient = MockClient((req) async {
+          final p = req.url.path;
+          if (p == '/health') {
+            return _jsonUtf8(const <String, Object?>{
+              'ok': true,
+              'service': 'courselens-session-gateway',
+              'mode': 'stateful-session',
+            });
+          }
+          if (p == '/v1/session') {
+            return _jsonUtf8(const <String, Object?>{
+              'ok': true,
+              'authenticated': true,
+              'alive': true,
+              'systemId': 'ZF',
+              'baseUrl': 'https://jwglxt.qust.edu.cn/jwglxt',
+              'casBaseUrl': '',
+              'username': '2024000001',
+              'identity': <String, String>{
+                'name': '云端同学',
+                'studentId': '2024000001',
+              },
+            });
+          }
+          if (p == '/v1/proxy') {
+            final body = jsonDecode(req.body) as Map<String, Object?>;
+            return _jsonUtf8(<String, Object?>{
+              'ok': true,
+              'status': 200,
+              'finalUrl': body['url'] as String? ?? '',
+              'headers': const <String, List<String>>{
+                'content-type': <String>['application/json; charset=utf-8'],
+              },
+              'bodyBase64': base64Encode(
+                utf8.encode('{"kbList":[],"sjkList":[],"items":[]}'),
+              ),
+            });
+          }
+          if (p == '/v1/tasks') {
+            return _jsonUtf8(const <String, Object?>{
+              'ok': true,
+              'lazyKeepaliveActive': true,
+              'grabRunning': false,
+              'grabStopped': false,
+              'grabStopReason': '',
+              'webhookConfigured': false,
+              'activeTaskCount': 0,
+              'tasks': <Object?>[],
+            });
+          }
+          if (p == '/v1/webhook') {
+            return _jsonUtf8(const <String, Object?>{
+              'ok': true,
+              'webhook': <String, Object?>{'configured': false},
+            });
+          }
+          if (p == '/v1/monitor') {
+            return _jsonUtf8(const <String, Object?>{'ok': true});
+          }
+          if (p == '/v1/grab' && req.method == 'GET') {
+            if (failGrabGet) {
+              return _jsonUtf8(
+                const <String, Object?>{
+                  'ok': false,
+                  'status': 'NETWORK_RETRYABLE',
+                  'error': 'gateway timeout',
+                },
+                status: 503,
+              );
+            }
+            return _jsonUtf8(<String, Object?>{
+              'ok': true,
+              'running': false,
+              'stopped': false,
+              'stopReason': '',
+              'totalTicks': 1,
+              'taskCount': cloudTasks.length,
+              'tasks': cloudTasks,
+              'logs': const <Object?>[],
+            });
+          }
+          if (p == '/v1/grab/queue' && req.method == 'PUT') {
+            putCalls++;
+            final body = jsonDecode(req.body) as Map<String, Object?>;
+            lastPutTasks = (body['tasks'] as List<Object?>)
+                .cast<Map<String, Object?>>();
+            cloudTasks = lastPutTasks
+                .map((t) => <String, Object?>{
+                      ...t,
+                      'taskId': 'grab:${t['id']}',
+                      'done': false,
+                    })
+                .toList();
+            return _jsonUtf8(<String, Object?>{
+              'ok': true,
+              'running': false,
+              'stopped': false,
+              'stopReason': '',
+              'totalTicks': 1,
+              'taskCount': cloudTasks.length,
+              'tasks': cloudTasks,
+              'logs': const <Object?>[],
+            });
+          }
+          return http.Response('Not Found: $p', 404);
+        });
+
+        final controller = (await tester.runAsync(
+          () => _createDemoController(
+            workerHttpClient: mockClient,
+            assetBundle: _MemAssetBundle(rawAssets),
+          ),
+        ))!;
+        addTearDown(controller.dispose);
+
+        await tester.runAsync(
+          () => controller.loginWithWorkerApiKey(
+            workerUrl: 'https://worker.example.workers.dev',
+            apiKey: 'cl_merge_ui_key',
+            label: '主力云端网关',
+          ),
+        );
+        await tester.runAsync(() => controller.refreshWorkerCloudState());
+
+        // Enqueue only Math locally with updated scheduled time
+        await tester.runAsync(
+          () => controller.enqueueGrab(
+            offer: const CourseOffer(id: 'MATH101', name: '高等数学'),
+            section: const CourseSection(
+              id: 'S1',
+              courseId: 'MATH101',
+              name: '01班',
+            ),
+            mode: GrabMode.SCHEDULED,
+            startAtEpochSeconds: 1800088888,
+          ),
+        );
+
+        await tester.pumpWidget(
+          _wrapGrabApp(
+            controller: controller,
+            home: const GrabScreen(),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          find.textContaining('合并同步到云端'),
+          findsWidgets,
+        );
+        expect(
+          find.textContaining('将更新本机任务并保留仅云端任务'),
+          findsOneWidget,
+        );
+        expect(find.text('大学物理（仅云端）'), findsOneWidget);
+
+        // Tap merge sync -> updates Math while preserving cloud-only Physics
+        await tester.tap(find.byKey(const Key('grab-merge-sync-cloud-btn')));
+        await tester.pumpAndSettle();
+
+        expect(putCalls, 1);
+        expect(
+          lastPutTasks.map((t) => t['id']).toList(),
+          <String>['task-MATH101-S1', 'task-PHYS201-P1'],
+        );
+        expect(lastPutTasks[0]['startAtEpochSeconds'], 1800088888);
+        expect(find.text('大学物理（仅云端）'), findsOneWidget);
+
+        // Simulate remote GET failure -> aborts without sending PUT
+        failGrabGet = true;
+        await tester.tap(find.byKey(const Key('grab-merge-sync-cloud-btn')));
+        await tester.pumpAndSettle();
+
+        expect(putCalls, 1);
+        expect(controller.lastError, contains('合并同步已中止'));
+        expect(find.textContaining('合并同步已中止'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
   });
 }

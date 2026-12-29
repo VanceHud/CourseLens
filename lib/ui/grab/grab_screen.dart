@@ -120,7 +120,7 @@ class _GrabScreenState extends State<GrabScreen> {
                     ? '本机编排队列（${snap.tasks.length}）'
                     : null,
                 subtitleOverride: isCloudChannel
-                    ? '调整优先级、开关或定时开抢后，点击上方「同步本地队列到云端」即可生效'
+                    ? '调整优先级、开关或定时开抢后，点击上方「合并同步到云端」将更新本机任务并保留仅云端任务'
                     : null,
               );
 
