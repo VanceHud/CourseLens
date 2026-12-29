@@ -36,6 +36,30 @@ target 'Runner' do
 end
 
 post_install do |installer|
+  # Fix flutter_inappwebview_macos Swift availability annotation mismatch.
+  # The class conforms to ASWebAuthenticationPresentationContextProviding
+  # (requires presentationAnchor(for:) on macOS 10.14+) but the method is
+  # annotated @available(macOS 10.15, *). Newer Swift compilers (Flutter
+  # 3.50.4's Xcode) treat this protocol-conformance mismatch as an error.
+  # Lower the method annotation to 10.14 to match the protocol requirement.
+  # Remove this workaround once upstream fixes the annotation.
+  inappwebview_pod_dir = installer.sandbox.pod_dir('flutter_inappwebview_macos')
+  if inappwebview_pod_dir
+    swift_file = File.join(inappwebview_pod_dir,
+      'flutter_inappwebview_macos/Sources/flutter_inappwebview_macos/WebAuthenticationSession/WebAuthenticationSession.swift')
+    if File.exist?(swift_file)
+      content = File.read(swift_file)
+      patched = content.gsub(
+        "@available(macOS 10.15, *)\n    public func presentationAnchor",
+        "@available(macOS 10.14, *)\n    public func presentationAnchor"
+      )
+      if patched != content
+        File.write(swift_file, patched)
+        puts "Patched flutter_inappwebview_macos WebAuthenticationSession.swift availability annotation"
+      end
+    end
+  end
+
   installer.pods_project.targets.each do |target|
     flutter_additional_macos_build_settings(target)
     target.build_configurations.each do |config|
