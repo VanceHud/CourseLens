@@ -1,7 +1,7 @@
 name: courselens
 description: 跨 Web / Android / Windows / macOS / iOS 的高校教务客户端
 publish_to: "none"
-version: 1.2.6+17
+version: 1.3.0+18
 
 environment:
   sdk: ^3.14.0

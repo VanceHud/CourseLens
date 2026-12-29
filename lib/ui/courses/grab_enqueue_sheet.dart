@@ -3,8 +3,11 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/courselens_core.dart';
+import '../core/motion.dart';
 import '../core/theme.dart';
 import '../core/widgets.dart';
+import '../grab/grab_schedule_dialog.dart';
+import '../grab/grab_ui_helpers.dart';
 import '../shadcn/shadcn.dart';
 import '../state/app_controller.dart';
 
@@ -20,6 +23,7 @@ Future<void> showGrabEnqueueSheet(
 }
 
 /// 将教学班加入抢课队列的模式配置弹窗（立即 / 定时 / 满员捡漏）。
+/// 与抢课页定时弹窗共享快捷时间预设与语义视觉体系。
 class GrabEnqueueSheet extends StatefulWidget {
   const GrabEnqueueSheet({
     super.key,
@@ -35,18 +39,32 @@ class GrabEnqueueSheet extends StatefulWidget {
 }
 
 class _GrabEnqueueSheetState extends State<GrabEnqueueSheet> {
-  late GrabMode _mode =
-      widget.section.isFull ? GrabMode.SCAVENGE : GrabMode.IMMEDIATE;
-  late DateTime _scheduledTime = DateTime.now()
-      .add(const Duration(minutes: 30))
-      .copyWith(second: 0, millisecond: 0, microsecond: 0);
+  late GrabMode _mode;
+  late DateTime _refNow;
+  late DateTime _scheduledTime;
+
+  @override
+  void initState() {
+    super.initState();
+    _mode = widget.section.isFull ? GrabMode.SCAVENGE : GrabMode.IMMEDIATE;
+    final controller = context.read<AppController>();
+    _refNow = controller.now;
+    _scheduledTime = _refNow.add(const Duration(minutes: 30)).copyWith(
+          second: 0,
+          millisecond: 0,
+          microsecond: 0,
+        );
+  }
 
   Future<void> _pickScheduleDateTime() async {
+    final firstDate = _refNow.isBefore(_scheduledTime)
+        ? _refNow
+        : _scheduledTime;
     final date = await showDatePicker(
       context: context,
       initialDate: _scheduledTime,
-      firstDate: DateTime.now(),
-      lastDate: DateTime.now().add(const Duration(days: 120)),
+      firstDate: firstDate,
+      lastDate: _refNow.add(const Duration(days: 180)),
     );
     if (date == null || !mounted) return;
     final time = await showTimePicker(
@@ -65,21 +83,17 @@ class _GrabEnqueueSheetState extends State<GrabEnqueueSheet> {
     });
   }
 
-  String _formatDateTime(DateTime dt) {
-    final m = dt.month.toString().padLeft(2, '0');
-    final d = dt.day.toString().padLeft(2, '0');
-    final hh = dt.hour.toString().padLeft(2, '0');
-    final mm = dt.minute.toString().padLeft(2, '0');
-    return '${dt.year}-$m-$d $hh:$mm';
-  }
-
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final cl = context.clColors;
     final sec = widget.section;
     final tileStyle =
         CourseLensTheme.courseStyleFor(widget.offer.name, theme.brightness);
+    final modeVis = grabModeVisual(_mode);
+    final remaining = sec.remaining;
+    final String? seatBadge = remaining == null
+        ? null
+        : (sec.isFull ? '已满员 · 建议捡漏' : '余量 $remaining 人');
 
     return SheetScaffold(
       title: '加入抢课队列',
@@ -95,12 +109,13 @@ class _GrabEnqueueSheetState extends State<GrabEnqueueSheet> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
+            // 课程与教学班摘要卡片
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
               decoration: BoxDecoration(
                 color: tileStyle.fill,
                 borderRadius:
-                    BorderRadius.circular(CourseLensMetrics.radiusSmall),
+                    BorderRadius.circular(CourseLensMetrics.radiusMedium),
                 border: Border.all(
                   color: tileStyle.border,
                   width: CourseLensMetrics.hairline,
@@ -112,7 +127,7 @@ class _GrabEnqueueSheetState extends State<GrabEnqueueSheet> {
                   Container(
                     width: 8,
                     height: 8,
-                    margin: const EdgeInsets.only(top: 5, right: 9),
+                    margin: const EdgeInsets.only(top: 6, right: 10),
                     decoration: BoxDecoration(
                       color: tileStyle.accent,
                       shape: BoxShape.circle,
@@ -140,6 +155,19 @@ class _GrabEnqueueSheetState extends State<GrabEnqueueSheet> {
                             style: theme.textTheme.bodySmall?.copyWith(
                               color: tileStyle.subtitleColor,
                             ),
+                          ),
+                        ],
+                        if (seatBadge != null) ...<Widget>[
+                          const SizedBox(height: 7),
+                          StatusPill(
+                            label: seatBadge,
+                            icon: sec.isFull
+                                ? LucideIcons.radar
+                                : LucideIcons.users,
+                            color: sec.isFull
+                                ? CourseLensTheme.warningAmber
+                                : CourseLensTheme.successGreen,
+                            compact: true,
                           ),
                         ],
                       ],
@@ -177,52 +205,28 @@ class _GrabEnqueueSheetState extends State<GrabEnqueueSheet> {
                 GrabMode.SCHEDULED => InfoBannerTone.warning,
                 GrabMode.SCAVENGE => InfoBannerTone.success,
               },
-              icon: switch (_mode) {
-                GrabMode.IMMEDIATE => LucideIcons.zap,
-                GrabMode.SCHEDULED => LucideIcons.clock,
-                GrabMode.SCAVENGE => LucideIcons.radar,
-              },
-              message: switch (_mode) {
-                GrabMode.IMMEDIATE =>
-                  '启动队列后立即提交选课；若网络超时落入 RESULT_UNKNOWN，状态机将自动只查已选名单而不盲目重发写包。',
-                GrabMode.SCHEDULED => '到达设定时刻前静默倒计时，到点自动发起首轮提交。',
-                GrabMode.SCAVENGE =>
-                  '针对当前满员教学班低频礼貌轮询（默认间隔 10 秒），一旦有人退课释放余量立即补位。',
-              },
+              icon: modeVis.icon,
+              title: modeVis.label,
+              message: modeVis.description,
             ),
-            if (_mode == GrabMode.SCHEDULED) ...<Widget>[
-              const SizedBox(height: CourseLensMetrics.space4),
-              PaperGroup(
-                subtle: true,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 8,
-                ),
-                child: Row(
-                  children: <Widget>[
-                    Icon(
-                      LucideIcons.calendarClock,
-                      size: 16,
-                      color: cl.brandOnSubtle,
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        '开抢时间：${_formatDateTime(_scheduledTime)}',
-                        style: theme.textTheme.bodyMedium?.copyWith(
-                          fontWeight: FontWeight.w600,
-                          fontFeatures: CourseLensTheme.tabularFeatures,
-                        ),
-                      ),
-                    ),
-                    TextButton(
-                      onPressed: _pickScheduleDateTime,
-                      child: const Text('修改'),
-                    ),
-                  ],
+            MotionExpandable(
+              expanded: _mode == GrabMode.SCHEDULED,
+              child: Padding(
+                padding: const EdgeInsets.only(top: CourseLensMetrics.space4),
+                child: PaperGroup(
+                  subtle: true,
+                  padding: const EdgeInsets.all(12),
+                  child: GrabSchedulePresetPanel(
+                    refNow: _refNow,
+                    selectedTime: _scheduledTime,
+                    compactHeader: true,
+                    onSelectedTimeChanged: (next) =>
+                        setState(() => _scheduledTime = next),
+                    onPickCustomDateTime: _pickScheduleDateTime,
+                  ),
                 ),
               ),
-            ],
+            ),
             const SizedBox(height: CourseLensMetrics.space5),
             FilledButton.icon(
               onPressed: () async {

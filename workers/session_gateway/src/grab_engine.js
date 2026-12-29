@@ -21,6 +21,349 @@ const TERMINAL_OUTCOMES = new Set([
   "EXHAUSTED",
   "FAILED",
 ]);
+const COMPLETED_OUTCOMES = new Set(["SUCCEEDED", "ALREADY_SELECTED"]);
+const PROTECTED_OUTCOMES = new Set([
+  "NEEDS_CONFIRMATION",
+  "SUCCEEDED",
+  "ALREADY_SELECTED",
+]);
+
+function protectedOutcomeRank(outcome) {
+  if (outcome === "SUCCEEDED") return 3;
+  if (outcome === "ALREADY_SELECTED") return 2;
+  if (outcome === "NEEDS_CONFIRMATION") return 1;
+  return 0;
+}
+
+export function normalizeGrabScopeId(raw) {
+  const trimmed = String(raw || "").trim();
+  const lower = trimmed.toLowerCase();
+  if (!trimmed || lower === "default" || lower === "main" || lower === "auto") {
+    return "";
+  }
+  return trimmed;
+}
+
+function collectTargetSectionIds(target, extraIds = []) {
+  const ids = new Set();
+  const candidates = [
+    target?.teachingClassId,
+    target?.resolvedSectionId,
+    ...(Array.isArray(extraIds) ? extraIds : []),
+  ];
+  for (const raw of candidates) {
+    const val = String(raw || "").trim();
+    if (val) ids.add(val);
+  }
+  return ids;
+}
+
+/**
+ * Checks whether two grab targets refer to the same effective enrollment target
+ * (compatible round/scope + same course + overlapping section/resolvedSectionId,
+ * or identical course/teacher/time when neither specifies a section ID yet).
+ */
+export function targetsReferToSameEnrollment(
+  a,
+  b,
+  { extraSectionIdsA = [], extraSectionIdsB = [] } = {},
+) {
+  if (!a || !b) return false;
+  const scopeA = normalizeGrabScopeId(a.scopeId).toUpperCase();
+  const scopeB = normalizeGrabScopeId(b.scopeId).toUpperCase();
+  if (scopeA && scopeB && scopeA !== scopeB) {
+    return false;
+  }
+
+  const courseA = String(a.courseCode || "").trim().toUpperCase();
+  const courseB = String(b.courseCode || "").trim().toUpperCase();
+  if (courseA && courseB && courseA !== courseB) {
+    return false;
+  }
+
+  const idsA = collectTargetSectionIds(a, extraSectionIdsA);
+  const idsB = collectTargetSectionIds(b, extraSectionIdsB);
+  if (idsA.size > 0 && idsB.size > 0) {
+    for (const id of idsA) {
+      if (idsB.has(id)) return true;
+    }
+    return false;
+  }
+
+  if (idsA.size === 0 && idsB.size === 0 && courseA && courseA === courseB) {
+    const teacherA = String(a.teacher || "").trim().toLowerCase();
+    const teacherB = String(b.teacher || "").trim().toLowerCase();
+    const timeA = String(a.timeSlot || "").trim().toLowerCase();
+    const timeB = String(b.timeSlot || "").trim().toLowerCase();
+    return teacherA === teacherB && timeA === timeB;
+  }
+
+  return false;
+}
+
+/**
+ * Scans the entire cloud grab queue across ALL tasks (regardless of task.id or enabled)
+ * to detect if any sibling target for the same enrollment is already completed
+ * (`SUCCEEDED`/`ALREADY_SELECTED`) or awaiting Redline #3 read-only verification
+ * (`NEEDS_CONFIRMATION`).
+ */
+export function findCrossTaskEnrollmentGuard(
+  state,
+  candidate,
+  {
+    currentTaskId = null,
+    resolvedScopeId = "",
+    resolvedCourseCode = "",
+    resolvedSectionIds = [],
+  } = {},
+) {
+  if (!state || !Array.isArray(state.tasks) || !candidate) return null;
+  const probe = {
+    scopeId: normalizeGrabScopeId(resolvedScopeId || candidate.scopeId),
+    courseCode: String(resolvedCourseCode || candidate.courseCode || "").trim(),
+    teachingClassId: String(candidate.teachingClassId || "").trim(),
+    resolvedSectionId: String(candidate.resolvedSectionId || "").trim(),
+    teacher: String(candidate.teacher || "").trim(),
+    timeSlot: String(candidate.timeSlot || "").trim(),
+  };
+  const probeScope = normalizeGrabScopeId(probe.scopeId).toUpperCase();
+  const probeCourse = probe.courseCode.toUpperCase();
+
+  let bestCompleted = null;
+  let bestPendingConfirm = null;
+
+  for (const task of state.tasks) {
+    for (const other of task.targets || []) {
+      if (task.id === currentTaskId && other.id === candidate.id) continue;
+      if (!PROTECTED_OUTCOMES.has(other.outcome)) continue;
+
+      let matches = targetsReferToSameEnrollment(other, probe, {
+        extraSectionIdsB: resolvedSectionIds,
+      });
+
+      // Extra Redline #3 safety: if an unresolved NEEDS_CONFIRMATION target has no concrete
+      // section ID recorded yet, conservatively block writes to the same course in compatible scope.
+      if (!matches && other.outcome === "NEEDS_CONFIRMATION") {
+        const otherIds = collectTargetSectionIds(other);
+        const otherCourse = String(other.courseCode || "").trim().toUpperCase();
+        const otherScope = normalizeGrabScopeId(other.scopeId).toUpperCase();
+        if (
+          otherIds.size === 0 &&
+          otherCourse &&
+          otherCourse === probeCourse &&
+          (!otherScope || !probeScope || otherScope === probeScope)
+        ) {
+          matches = true;
+        }
+      }
+
+      if (!matches) continue;
+      if (COMPLETED_OUTCOMES.has(other.outcome)) {
+        if (
+          !bestCompleted ||
+          protectedOutcomeRank(other.outcome) > protectedOutcomeRank(bestCompleted.target.outcome)
+        ) {
+          bestCompleted = { kind: "COMPLETED", task, target: other };
+        }
+      } else if (other.outcome === "NEEDS_CONFIRMATION" && !bestPendingConfirm) {
+        bestPendingConfirm = { kind: "NEEDS_CONFIRMATION", task, target: other };
+      }
+    }
+  }
+
+  return bestCompleted || bestPendingConfirm;
+}
+
+function mergeProtectedTargetState(target, authoritative) {
+  if (!authoritative || !PROTECTED_OUTCOMES.has(authoritative.outcome)) {
+    return target;
+  }
+  const authRank = protectedOutcomeRank(authoritative.outcome);
+  const currRank = protectedOutcomeRank(target.outcome);
+  if (authRank < currRank) {
+    return target;
+  }
+  return {
+    ...target,
+    scopeId: target.scopeId || authoritative.scopeId || "",
+    outcome: authoritative.outcome,
+    attempts: Math.max(target.attempts || 0, authoritative.attempts || 0),
+    confirmations:
+      authoritative.outcome === "NEEDS_CONFIRMATION"
+        ? Math.max(target.confirmations || 0, authoritative.confirmations || 0)
+        : (authoritative.confirmations || 0),
+    resolvedSectionId: authoritative.resolvedSectionId || target.resolvedSectionId || "",
+    lastMessage: authoritative.lastMessage || target.lastMessage || "",
+    updatedAtMs: authoritative.updatedAtMs ?? target.updatedAtMs ?? null,
+  };
+}
+
+function findBestAuthoritativeMatch(prevEntries, taskId, candidateTarget) {
+  let best = null;
+  for (const entry of prevEntries) {
+    if (!PROTECTED_OUTCOMES.has(entry.target.outcome)) continue;
+    const sameExactId =
+      entry.task.id === taskId && entry.target.id === candidateTarget.id;
+    const sameEnrollment = targetsReferToSameEnrollment(
+      entry.target,
+      candidateTarget,
+    );
+    if (!sameExactId && !sameEnrollment) continue;
+    if (
+      !best ||
+      protectedOutcomeRank(entry.target.outcome) > protectedOutcomeRank(best.outcome)
+    ) {
+      best = entry.target;
+    }
+  }
+  return best;
+}
+
+/**
+ * Propagates the highest-priority authoritative protected outcome
+ * (`SUCCEEDED > ALREADY_SELECTED > NEEDS_CONFIRMATION`) across ALL matching targets
+ * in `tasks` (and optional `prevEntries`) WITHOUT removing backup targets from any task.
+ * Preserving full per-task target membership ensures `isGrabTaskDone(task)` sees when
+ * a shared first-choice target succeeds in another task and skips unneeded backups.
+ */
+function synchronizeProtectedOutcomesAcrossTasks(tasks, prevEntries = []) {
+  const allEntries = [...prevEntries];
+  for (const task of tasks) {
+    for (const target of task.targets || []) {
+      allEntries.push({ task, target });
+    }
+  }
+
+  return tasks.map((task) => {
+    let changed = false;
+    const syncedTargets = (task.targets || []).map((target) => {
+      const best = findBestAuthoritativeMatch(allEntries, task.id, target);
+      if (!best) return target;
+      const merged = mergeProtectedTargetState(target, best);
+      if (merged !== target) changed = true;
+      return merged;
+    });
+    if (!changed) return task;
+    return {
+      ...task,
+      targets: syncedTargets,
+    };
+  });
+}
+
+/**
+ * Reconciles the result of an in-flight `stepCloudGrabEngine` tick against the live
+ * Durable Object `liveGrab` state so concurrent `DELETE /v1/grab`, single-task delete,
+ * pause, or config edits are NEVER clobbered or resurrected by a delayed step response.
+ */
+export function reconcileLiveGrabTickResult(
+  liveGrab,
+  advancedGrab,
+  { singleStepTaskId = null, revisionChanged = false, startLogCount = 0, nowMs = Date.now() } = {},
+) {
+  const live = liveGrab || createInitialGrabState();
+  const liveTasks = Array.isArray(live.tasks) ? live.tasks : [];
+
+  // If the queue was explicitly cleared while this tick was awaiting upstream I/O,
+  // NEVER resurrect cleared tasks!
+  if (revisionChanged && liveTasks.length === 0) {
+    return {
+      state: {
+        ...live,
+        running: false,
+        nextWakeAtMs: null,
+      },
+      discardedClearedQueue: true,
+    };
+  }
+
+  if (!revisionChanged && !singleStepTaskId) {
+    return { state: advancedGrab, discardedClearedQueue: false };
+  }
+
+  const advById = new Map((advancedGrab.tasks || []).map((t) => [t.id, t]));
+  const advEntries = [];
+  for (const t of advancedGrab.tasks || []) {
+    for (const tg of t.targets || []) {
+      advEntries.push({ task: t, target: tg });
+    }
+  }
+
+  // Only reconcile onto tasks that STILL exist in liveGrab.tasks (deleted tasks stay deleted).
+  const mergedTasks = liveTasks.map((liveTask) => {
+    const advTask = advById.get(liveTask.id);
+    if (!advTask) {
+      return liveTask;
+    }
+    const advTargetsById = new Map((advTask.targets || []).map((tg) => [tg.id, tg]));
+    const updatedTargets = (liveTask.targets || []).map((liveTarget) => {
+      const advTarget = advTargetsById.get(liveTarget.id);
+      if (!advTarget) return liveTarget;
+      // Never downgrade a protected outcome that liveTarget already holds.
+      if (
+        protectedOutcomeRank(liveTarget.outcome) >
+        protectedOutcomeRank(advTarget.outcome)
+      ) {
+        return mergeProtectedTargetState(advTarget, liveTarget);
+      }
+      return {
+        ...liveTarget,
+        outcome: advTarget.outcome,
+        attempts: Math.max(liveTarget.attempts || 0, advTarget.attempts || 0),
+        confirmations: advTarget.confirmations,
+        resolvedSectionId:
+          advTarget.resolvedSectionId || liveTarget.resolvedSectionId || "",
+        lastMessage: advTarget.lastMessage || liveTarget.lastMessage || "",
+        updatedAtMs: advTarget.updatedAtMs ?? liveTarget.updatedAtMs ?? null,
+      };
+    });
+    return {
+      ...liveTask,
+      // Always preserve live user edits (`enabled`, `name`, `mode`, `startAtEpochSeconds`, `requireExactMatch`)
+      // while adopting step execution telemetry (`lastRunAtMs`, `lastSummary`, target outcomes).
+      lastRunAtMs: advTask.lastRunAtMs ?? liveTask.lastRunAtMs ?? null,
+      lastSummary: advTask.lastSummary || liveTask.lastSummary || "排队待命",
+      targets: updatedTargets,
+    };
+  });
+
+  // Synchronize any newly committed SUCCEEDED/ALREADY_SELECTED/NEEDS_CONFIRMATION across surviving tasks.
+  const syncedTasks = synchronizeProtectedOutcomesAcrossTasks(mergedTasks, advEntries);
+
+  const newLogDeltaCount = Math.max(
+    0,
+    (advancedGrab.logs || []).length - startLogCount,
+  );
+  const newTickLogs =
+    newLogDeltaCount > 0 ? (advancedGrab.logs || []).slice(0, newLogDeltaCount) : [];
+  const mergedLogs = [...newTickLogs, ...(live.logs || [])].slice(0, MAX_GRAB_LOGS);
+
+  const nextStopped = Boolean(live.stopped || advancedGrab.stopped);
+  const nextStopReason = live.stopReason || advancedGrab.stopReason || "";
+  const hasRemainingRunnable = syncedTasks.some(
+    (t) => t.enabled && !isGrabTaskDone(t),
+  );
+  const nextRunning =
+    Boolean(live.running) && !nextStopped && hasRemainingRunnable;
+
+  const reconciled = {
+    ...live,
+    running: nextRunning,
+    stopped: nextStopped,
+    stopReason: nextStopReason,
+    totalTicks: Math.max(live.totalTicks || 0, advancedGrab.totalTicks || 0),
+    lastTickAtMs: advancedGrab.lastTickAtMs ?? live.lastTickAtMs ?? null,
+    updatedAtMs: nowMs,
+    prewarmedMarks: {
+      ...(live.prewarmedMarks || {}),
+      ...(advancedGrab.prewarmedMarks || {}),
+    },
+    tasks: syncedTasks,
+    logs: mergedLogs,
+  };
+  reconciled.nextWakeAtMs = computeNextGrabWakeMs(reconciled, nowMs);
+  return { state: reconciled, discardedClearedQueue: false };
+}
 
 export function createInitialGrabState() {
   return {
@@ -59,7 +402,7 @@ export function normalizeGrabTarget(raw, idx = 0) {
     courseCode,
     courseName: String(raw.courseName || raw.name || "").trim(),
     teachingClassId,
-    scopeId: String(raw.scopeId || "").trim(),
+    scopeId: normalizeGrabScopeId(raw.scopeId),
     teacher: String(raw.teacher || "").trim(),
     timeSlot: String(raw.timeSlot || raw.time || "").trim(),
     priority,
@@ -122,39 +465,70 @@ export function applyGrabQueueUpdate(prevState, payload = {}, nowMs = Date.now()
   if (payload.maxAttemptsPerTarget !== undefined) {
     base.maxAttemptsPerTarget = clampInt(payload.maxAttemptsPerTarget, 0, 100000, 0);
   }
-  if (Array.isArray(payload.tasks)) {
-    const prevById = new Map((base.tasks || []).map((t) => [t.id, t]));
-    base.tasks = payload.tasks
-      .map((rawTask, idx) => {
-        const normalized = normalizeGrabTask(rawTask, idx);
-        if (!normalized) return null;
-        // Preserve in-flight `NEEDS_CONFIRMATION` state if client re-syncs the same target ID!
-        const existingTask = prevById.get(normalized.id);
-        if (existingTask && payload.resetOutcomes !== true) {
-          const prevTargetMap = new Map(existingTask.targets.map((ct) => [ct.id, ct]));
-          normalized.targets = normalized.targets.map((nt) => {
-            const pt = prevTargetMap.get(nt.id);
-            if (pt && pt.outcome === "NEEDS_CONFIRMATION") {
-              return {
-                ...nt,
-                outcome: pt.outcome,
-                attempts: pt.attempts,
-                confirmations: pt.confirmations,
-                resolvedSectionId: pt.resolvedSectionId,
-                lastMessage: pt.lastMessage,
-                updatedAtMs: pt.updatedAtMs,
-              };
-            }
-            return nt;
-          });
-          normalized.lastRunAtMs = existingTask.lastRunAtMs;
-          if (existingTask.lastSummary && existingTask.lastSummary !== "排队待命") {
-            normalized.lastSummary = existingTask.lastSummary;
-          }
+  const resetOutcomes = payload.resetOutcomes === true;
+  const prevTasks = Array.isArray(base.tasks) ? base.tasks : [];
+  const prevById = new Map(prevTasks.map((t) => [t.id, t]));
+  const prevEntries = [];
+  for (const pt of prevTasks) {
+    for (const tg of pt.targets || []) {
+      prevEntries.push({ task: pt, target: tg });
+    }
+  }
+
+  const normalizeWithAuthoritativeProtection = (rawTask, idx) => {
+    const normalized = normalizeGrabTask(rawTask, idx);
+    if (!normalized) return null;
+    const existingTask = prevById.get(normalized.id);
+    if (!resetOutcomes) {
+      normalized.targets = normalized.targets.map((nt) => {
+        const authMatch = findBestAuthoritativeMatch(prevEntries, normalized.id, nt);
+        return authMatch ? mergeProtectedTargetState(nt, authMatch) : nt;
+      });
+      if (existingTask) {
+        normalized.lastRunAtMs = existingTask.lastRunAtMs;
+        if (existingTask.lastSummary && existingTask.lastSummary !== "排队待命") {
+          normalized.lastSummary = existingTask.lastSummary;
         }
-        return normalized;
-      })
-      .filter(Boolean);
+      }
+    }
+    return normalized;
+  };
+
+  if (payload.merge === true && Array.isArray(payload.localTasks)) {
+    // Atomic server-side merge: update/insert localTasks while keeping ALL cloud-only tasks
+    // and their full backup target lists intact (never strip shared targets from backup groups!).
+    const seenLocalIds = new Set();
+    const mergedLocalTasks = [];
+
+    for (let idx = 0; idx < payload.localTasks.length; idx++) {
+      const normalized = normalizeWithAuthoritativeProtection(payload.localTasks[idx], idx);
+      if (!normalized || seenLocalIds.has(normalized.id)) continue;
+      seenLocalIds.add(normalized.id);
+      mergedLocalTasks.push(normalized);
+    }
+
+    const preservedCloudTasks = [];
+    for (const cloudTask of prevTasks) {
+      if (seenLocalIds.has(cloudTask.id)) continue;
+      preservedCloudTasks.push(cloudTask);
+    }
+
+    const combined = [...mergedLocalTasks, ...preservedCloudTasks];
+    base.tasks = resetOutcomes
+      ? combined
+      : synchronizeProtectedOutcomesAcrossTasks(combined, prevEntries);
+  } else if (Array.isArray(payload.tasks)) {
+    const seenIds = new Set();
+    const nextTasks = [];
+    for (let idx = 0; idx < payload.tasks.length; idx++) {
+      const normalized = normalizeWithAuthoritativeProtection(payload.tasks[idx], idx);
+      if (!normalized || seenIds.has(normalized.id)) continue;
+      seenIds.add(normalized.id);
+      nextTasks.push(normalized);
+    }
+    base.tasks = resetOutcomes
+      ? nextTasks
+      : synchronizeProtectedOutcomesAcrossTasks(nextTasks, prevEntries);
   }
 
   base.createdAtMs = base.createdAtMs || nowMs;
@@ -337,6 +711,25 @@ export async function stepCloudGrabEngine({
         pendingConfirmTarget.outcome = "SUCCEEDED";
         pendingConfirmTarget.lastMessage = verifyRes.message || "只读核验确认已选入";
         task.lastSummary = `已抢入：${pendingConfirmTarget.courseName || pendingConfirmTarget.courseCode}`;
+        // Propagate completion to any sibling task targeting the same enrollment so it never retries.
+        for (const siblingTask of next.tasks) {
+          for (const siblingTarget of siblingTask.targets || []) {
+            if (siblingTask.id === task.id && siblingTarget.id === pendingConfirmTarget.id) {
+              continue;
+            }
+            if (
+              !COMPLETED_OUTCOMES.has(siblingTarget.outcome) &&
+              targetsReferToSameEnrollment(siblingTarget, pendingConfirmTarget)
+            ) {
+              siblingTarget.outcome = "ALREADY_SELECTED";
+              siblingTarget.resolvedSectionId =
+                siblingTarget.resolvedSectionId || pendingConfirmTarget.resolvedSectionId || "";
+              siblingTarget.lastMessage = "同教学班已由另一任务核验确认选入，自动跳过重复提交";
+              siblingTarget.updatedAtMs = nowMs;
+              siblingTask.lastSummary = `已在已选名单（${siblingTarget.courseCode}）`;
+            }
+          }
+        }
         appendGrabLog(
           next,
           {
@@ -407,12 +800,72 @@ export async function stepCloudGrabEngine({
     );
     if (!candidate) continue;
 
+    // 3a. Cross-task pre-submit enrollment guard (Redline #3 + duplicate write prevention)
+    const preGuard = findCrossTaskEnrollmentGuard(next, candidate, {
+      currentTaskId: task.id,
+    });
+    if (preGuard?.kind === "COMPLETED") {
+      candidate.outcome = "ALREADY_SELECTED";
+      candidate.resolvedSectionId =
+        candidate.resolvedSectionId || preGuard.target.resolvedSectionId || "";
+      candidate.lastMessage = `同教学班已由任务「${preGuard.task.name}」选入，跳过重复提交`;
+      candidate.updatedAtMs = nowMs;
+      task.lastRunAtMs = nowMs;
+      task.lastSummary = `已在已选名单（${candidate.courseCode}）`;
+      appendGrabLog(
+        next,
+        {
+          taskId: task.id,
+          taskName: task.name,
+          targetId: candidate.id,
+          status: "ALREADY_SELECTED",
+          durationMs: 0,
+          message: candidate.lastMessage,
+        },
+        nowMs,
+      );
+      continue;
+    }
+    if (preGuard?.kind === "NEEDS_CONFIRMATION") {
+      candidate.outcome = "NEEDS_CONFIRMATION";
+      candidate.confirmations = 0;
+      candidate.resolvedSectionId =
+        candidate.resolvedSectionId || preGuard.target.resolvedSectionId || "";
+      candidate.lastMessage = `同教学班在任务「${preGuard.task.name}」存在超时未决写操作，红线 #3 拦截重复 POST（仅允许只读核验）`;
+      candidate.updatedAtMs = nowMs;
+      task.lastRunAtMs = nowMs;
+      task.lastSummary = "跨任务拦截重复写包，已转只读核验（红线 #3）";
+      appendGrabLog(
+        next,
+        {
+          taskId: task.id,
+          taskName: task.name,
+          targetId: candidate.id,
+          status: "NEEDS_CONFIRMATION",
+          durationMs: 0,
+          message: candidate.lastMessage,
+        },
+        nowMs,
+      );
+      continue;
+    }
+
     const started = Date.now();
     task.lastRunAtMs = nowMs;
     candidate.attempts = (candidate.attempts || 0) + 1;
     candidate.updatedAtMs = nowMs;
 
-    const res = await selectFn(candidate, task);
+    // 3b. Pass write-boundary guard to selectFn so resolved (scope, course, doJxbId/jxbId)
+    // is checked against ALL tasks right before the actual HTTP selection POST fires.
+    const beforeWriteGuard = (resolvedMeta = {}) =>
+      findCrossTaskEnrollmentGuard(next, candidate, {
+        currentTaskId: task.id,
+        resolvedScopeId: resolvedMeta.scopeId || "",
+        resolvedCourseCode: resolvedMeta.courseCode || "",
+        resolvedSectionIds: resolvedMeta.sectionIds || [],
+      });
+
+    const res = await selectFn(candidate, task, { beforeWriteGuard });
     const durationMs = Date.now() - started;
     if (res.courseName && !candidate.courseName) {
       candidate.courseName = res.courseName;
@@ -423,6 +876,45 @@ export async function stepCloudGrabEngine({
     candidate.lastMessage = res.message || res.status;
 
     switch (res.status) {
+      case "DUPLICATE_NEEDS_CONFIRMATION": {
+        candidate.attempts = Math.max(0, (candidate.attempts || 1) - 1);
+        candidate.outcome = "NEEDS_CONFIRMATION";
+        candidate.confirmations = 0;
+        task.lastSummary = "写入边界拦截重复写包，已转只读核验（红线 #3）";
+        appendGrabLog(
+          next,
+          {
+            taskId: task.id,
+            taskName: task.name,
+            targetId: candidate.id,
+            status: "NEEDS_CONFIRMATION",
+            durationMs,
+            message: `${candidate.courseCode}：${candidate.lastMessage}`,
+          },
+          nowMs,
+        );
+        break;
+      }
+
+      case "DUPLICATE_ALREADY_SELECTED": {
+        candidate.attempts = Math.max(0, (candidate.attempts || 1) - 1);
+        candidate.outcome = "ALREADY_SELECTED";
+        task.lastSummary = `已在已选名单（${candidate.courseCode}）`;
+        appendGrabLog(
+          next,
+          {
+            taskId: task.id,
+            taskName: task.name,
+            targetId: candidate.id,
+            status: "ALREADY_SELECTED",
+            durationMs,
+            message: `${candidate.courseCode}：${candidate.lastMessage}`,
+          },
+          nowMs,
+        );
+        break;
+      }
+
       case "SUCCESS":
       case "ALREADY_SELECTED": {
         candidate.outcome = res.status === "SUCCESS" ? "SUCCEEDED" : "ALREADY_SELECTED";
@@ -430,6 +922,29 @@ export async function stepCloudGrabEngine({
           res.status === "SUCCESS"
             ? `抢课成功（${candidate.resolvedSectionId || candidate.teachingClassId || candidate.courseCode}）`
             : `已在已选名单（${candidate.courseCode}）`;
+        // Sync any sibling task targeting the same enrollment so it skips redundant writes
+        // and immediately satisfies `isGrabTaskDone(siblingTask)` (avoiding unneeded backup enrollments!).
+        const extraResolvedIds = Array.isArray(res.sectionIds) ? res.sectionIds : [];
+        for (const siblingTask of next.tasks) {
+          for (const siblingTarget of siblingTask.targets || []) {
+            if (siblingTask.id === task.id && siblingTarget.id === candidate.id) {
+              continue;
+            }
+            if (
+              !COMPLETED_OUTCOMES.has(siblingTarget.outcome) &&
+              targetsReferToSameEnrollment(siblingTarget, candidate, {
+                extraSectionIdsB: extraResolvedIds,
+              })
+            ) {
+              siblingTarget.outcome = "ALREADY_SELECTED";
+              siblingTarget.resolvedSectionId =
+                siblingTarget.resolvedSectionId || candidate.resolvedSectionId || "";
+              siblingTarget.lastMessage = `同教学班已由任务「${task.name}」选入，跳过重复提交`;
+              siblingTarget.updatedAtMs = nowMs;
+              siblingTask.lastSummary = `已在已选名单（${siblingTarget.courseCode}）`;
+            }
+          }
+        }
         appendGrabLog(
           next,
           {

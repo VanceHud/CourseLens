@@ -329,7 +329,7 @@ class CloudTasksSheet extends StatelessWidget {
                         : () => controller.syncLocalGrabQueueToCloud(),
                     icon: const Icon(LucideIcons.cloudUpload, size: 15),
                     label: Text(
-                      '同步本地队列（${controller.grabSnapshot.tasks.length}）',
+                      '合并同步本地队列（${controller.grabSnapshot.tasks.length}）',
                     ),
                   ),
                   if (grabRunning)
@@ -372,7 +372,7 @@ class CloudTasksSheet extends StatelessWidget {
               const SizedBox(height: 12),
               if (grabTasks.isEmpty)
                 Text(
-                  '当前云端抢课队列为空。先前往「课程」页将目标教学班加入抢课队列，再点击上方「同步本地队列」即可上传至云端。',
+                  '当前云端抢课队列为空。先前往「课程」页将目标教学班加入抢课队列，再点击上方「合并同步本地队列」即可合并上传至云端（仅云端任务将被保留）。',
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: cl.textSecondary,
                   ),
