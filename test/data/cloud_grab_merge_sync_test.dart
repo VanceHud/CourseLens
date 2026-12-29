@@ -327,7 +327,7 @@ void main() {
     );
 
     test(
-      'deduplicates CLI and App tasks with different task.id pointing to same enrollment and inherits NEEDS_CONFIRMATION / SUCCEEDED',
+      'preserves cloud-only CLI task membership while syncing NEEDS_CONFIRMATION / SUCCEEDED across different task.id targets',
       () {
         const cliMath = CloudGrabTaskView(
           id: 'cli-MATH101',
@@ -424,15 +424,9 @@ void main() {
           <String>['task-MATH101-S1', 'task-CS202-C2'],
         );
 
-        // tasksPayload deduplicates cli-MATH101 and cli-CS202, leaving 3 total tasks (2 App + 1 cloud-only Physics)
-        expect(result.totalCount, 3);
-        expect(result.updatedCount, 2);
-        expect(result.addedCount, 0);
-        expect(result.preservedCloudOnlyCount, 1);
-        expect(
-          result.tasksPayload.map((t) => t['id']).toList(),
-          <String>['task-MATH101-S1', 'task-CS202-C2', 'task-PHYS201-P1'],
-        );
+        // tasksPayload retains all cloud-only tasks intact while syncing protected outcomes
+        expect(result.totalCount, 5);
+        expect(result.preservedCloudOnlyCount, 3);
 
         final mathTarget =
             (result.tasksPayload[0]['targets'] as List<Object?>).single
@@ -450,7 +444,123 @@ void main() {
         final payload = CloudGrabSnapshot.mergedQueuePayload(merged: result);
         expect(payload['merge'], isTrue);
         expect((payload['localTasks'] as List<Object?>).length, 2);
-        expect((payload['tasks'] as List<Object?>).length, 3);
+        expect((payload['tasks'] as List<Object?>).length, 5);
+      },
+    );
+
+    test(
+      'legacy fallback tasks payload never discards SUCCEEDED when an earlier scheduled PENDING Math precedes a later SUCCEEDED Math, and keeps [Math, Physics] backup targets intact',
+      () {
+        const scheduledPendingMath = CloudGrabTaskView(
+          id: 'sched-math',
+          taskId: 'grab:sched-math',
+          name: '定时高等数学',
+          mode: 'SCHEDULED',
+          startAtEpochSeconds: 1800099999,
+          targets: <CloudGrabTargetView>[
+            CloudGrabTargetView(
+              id: 'sm-1',
+              courseCode: 'MATH101',
+              teachingClassId: 'S1',
+              scopeId: 'ROUND_1',
+              outcome: 'PENDING',
+            ),
+          ],
+        );
+        const immediateSucceededMath = CloudGrabTaskView(
+          id: 'imm-math',
+          taskId: 'grab:imm-math',
+          name: '立即高等数学',
+          mode: 'IMMEDIATE',
+          done: true,
+          targets: <CloudGrabTargetView>[
+            CloudGrabTargetView(
+              id: 'im-1',
+              courseCode: 'MATH101',
+              teachingClassId: 'S1',
+              scopeId: '',
+              resolvedSectionId: 'DO_S1',
+              outcome: 'SUCCEEDED',
+              attempts: 1,
+              lastMessage: '选课成功',
+            ),
+          ],
+        );
+        const cliBackupGroup = CloudGrabTaskView(
+          id: 'cli-backup',
+          taskId: 'grab:cli-backup',
+          name: '高数首选+大物备选',
+          mode: 'IMMEDIATE',
+          targets: <CloudGrabTargetView>[
+            CloudGrabTargetView(
+              id: 'bk-math',
+              courseCode: 'MATH101',
+              teachingClassId: 'S1',
+              scopeId: 'ROUND_1',
+              priority: 1,
+              outcome: 'PENDING',
+            ),
+            CloudGrabTargetView(
+              id: 'bk-phys',
+              courseCode: 'PHYS201',
+              teachingClassId: 'P1',
+              scopeId: 'ROUND_1',
+              priority: 2,
+              outcome: 'PENDING',
+            ),
+          ],
+        );
+
+        final unrelatedLocalChem = GrabTask(
+          id: 'task-CHEM301-C1',
+          name: '无机化学',
+          mode: GrabMode.IMMEDIATE,
+          targets: const <GrabTarget>[
+            GrabTarget(
+              roundId: 'ROUND_1',
+              courseId: 'CHEM301',
+              teachingClassId: 'C1',
+            ),
+          ],
+        );
+
+        final result = CloudGrabSnapshot.mergeLocalAndCloudTasks(
+          localTasks: <GrabTask>[unrelatedLocalChem],
+          cloudTasks: const <CloudGrabTaskView>[
+            scheduledPendingMath,
+            immediateSucceededMath,
+            cliBackupGroup,
+          ],
+        );
+
+        // All 3 cloud tasks remain intact in legacy `tasks` alongside local Chem
+        expect(result.totalCount, 4);
+        expect(
+          result.tasksPayload.map((t) => t['id']).toList(),
+          <String>['task-CHEM301-C1', 'sched-math', 'imm-math', 'cli-backup'],
+        );
+
+        // Earlier scheduled PENDING Math MUST inherit SUCCEEDED so legacy Worker never re-submits it!
+        final schedTarget =
+            (result.tasksPayload[1]['targets'] as List<Object?>).single
+                as Map<String, Object?>;
+        expect(schedTarget['outcome'], 'SUCCEEDED');
+        expect(schedTarget['resolvedSectionId'], 'DO_S1');
+
+        // Later immediate SUCCEEDED Math is still SUCCEEDED
+        final immTarget =
+            (result.tasksPayload[2]['targets'] as List<Object?>).single
+                as Map<String, Object?>;
+        expect(immTarget['outcome'], 'SUCCEEDED');
+
+        // CLI backup group MUST keep BOTH [Math, Physics] intact, with Math synced to SUCCEEDED
+        final backupTargets = (result.tasksPayload[3]['targets'] as List<Object?>)
+            .cast<Map<String, Object?>>();
+        expect(backupTargets.length, 2);
+        expect(backupTargets[0]['courseCode'], 'MATH101');
+        expect(backupTargets[0]['outcome'], 'SUCCEEDED');
+        expect(backupTargets[1]['courseCode'], 'PHYS201');
+        expect(backupTargets[1]['outcome'], 'PENDING');
       },
     );
   });

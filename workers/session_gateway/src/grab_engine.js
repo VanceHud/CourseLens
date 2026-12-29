@@ -219,32 +219,150 @@ function findBestAuthoritativeMatch(prevEntries, taskId, candidateTarget) {
   return best;
 }
 
-function deduplicateTaskList(tasks) {
-  const keptTasks = [];
-  const keptTargets = [];
-
+/**
+ * Propagates the highest-priority authoritative protected outcome
+ * (`SUCCEEDED > ALREADY_SELECTED > NEEDS_CONFIRMATION`) across ALL matching targets
+ * in `tasks` (and optional `prevEntries`) WITHOUT removing backup targets from any task.
+ * Preserving full per-task target membership ensures `isGrabTaskDone(task)` sees when
+ * a shared first-choice target succeeds in another task and skips unneeded backups.
+ */
+function synchronizeProtectedOutcomesAcrossTasks(tasks, prevEntries = []) {
+  const allEntries = [...prevEntries];
   for (const task of tasks) {
-    const uniqueTargets = [];
     for (const target of task.targets || []) {
-      const existingIdx = keptTargets.findIndex((kt) =>
-        targetsReferToSameEnrollment(kt, target),
-      );
-      if (existingIdx >= 0) {
-        const merged = mergeProtectedTargetState(keptTargets[existingIdx], target);
-        Object.assign(keptTargets[existingIdx], merged);
-        continue;
-      }
-      uniqueTargets.push(target);
-      keptTargets.push(target);
-    }
-    if (uniqueTargets.length > 0) {
-      keptTasks.push({
-        ...task,
-        targets: uniqueTargets,
-      });
+      allEntries.push({ task, target });
     }
   }
-  return keptTasks;
+
+  return tasks.map((task) => {
+    let changed = false;
+    const syncedTargets = (task.targets || []).map((target) => {
+      const best = findBestAuthoritativeMatch(allEntries, task.id, target);
+      if (!best) return target;
+      const merged = mergeProtectedTargetState(target, best);
+      if (merged !== target) changed = true;
+      return merged;
+    });
+    if (!changed) return task;
+    return {
+      ...task,
+      targets: syncedTargets,
+    };
+  });
+}
+
+/**
+ * Reconciles the result of an in-flight `stepCloudGrabEngine` tick against the live
+ * Durable Object `liveGrab` state so concurrent `DELETE /v1/grab`, single-task delete,
+ * pause, or config edits are NEVER clobbered or resurrected by a delayed step response.
+ */
+export function reconcileLiveGrabTickResult(
+  liveGrab,
+  advancedGrab,
+  { singleStepTaskId = null, revisionChanged = false, startLogCount = 0, nowMs = Date.now() } = {},
+) {
+  const live = liveGrab || createInitialGrabState();
+  const liveTasks = Array.isArray(live.tasks) ? live.tasks : [];
+
+  // If the queue was explicitly cleared while this tick was awaiting upstream I/O,
+  // NEVER resurrect cleared tasks!
+  if (revisionChanged && liveTasks.length === 0) {
+    return {
+      state: {
+        ...live,
+        running: false,
+        nextWakeAtMs: null,
+      },
+      discardedClearedQueue: true,
+    };
+  }
+
+  if (!revisionChanged && !singleStepTaskId) {
+    return { state: advancedGrab, discardedClearedQueue: false };
+  }
+
+  const advById = new Map((advancedGrab.tasks || []).map((t) => [t.id, t]));
+  const advEntries = [];
+  for (const t of advancedGrab.tasks || []) {
+    for (const tg of t.targets || []) {
+      advEntries.push({ task: t, target: tg });
+    }
+  }
+
+  // Only reconcile onto tasks that STILL exist in liveGrab.tasks (deleted tasks stay deleted).
+  const mergedTasks = liveTasks.map((liveTask) => {
+    const advTask = advById.get(liveTask.id);
+    if (!advTask) {
+      return liveTask;
+    }
+    const advTargetsById = new Map((advTask.targets || []).map((tg) => [tg.id, tg]));
+    const updatedTargets = (liveTask.targets || []).map((liveTarget) => {
+      const advTarget = advTargetsById.get(liveTarget.id);
+      if (!advTarget) return liveTarget;
+      // Never downgrade a protected outcome that liveTarget already holds.
+      if (
+        protectedOutcomeRank(liveTarget.outcome) >
+        protectedOutcomeRank(advTarget.outcome)
+      ) {
+        return mergeProtectedTargetState(advTarget, liveTarget);
+      }
+      return {
+        ...liveTarget,
+        outcome: advTarget.outcome,
+        attempts: Math.max(liveTarget.attempts || 0, advTarget.attempts || 0),
+        confirmations: advTarget.confirmations,
+        resolvedSectionId:
+          advTarget.resolvedSectionId || liveTarget.resolvedSectionId || "",
+        lastMessage: advTarget.lastMessage || liveTarget.lastMessage || "",
+        updatedAtMs: advTarget.updatedAtMs ?? liveTarget.updatedAtMs ?? null,
+      };
+    });
+    return {
+      ...liveTask,
+      // Always preserve live user edits (`enabled`, `name`, `mode`, `startAtEpochSeconds`, `requireExactMatch`)
+      // while adopting step execution telemetry (`lastRunAtMs`, `lastSummary`, target outcomes).
+      lastRunAtMs: advTask.lastRunAtMs ?? liveTask.lastRunAtMs ?? null,
+      lastSummary: advTask.lastSummary || liveTask.lastSummary || "排队待命",
+      targets: updatedTargets,
+    };
+  });
+
+  // Synchronize any newly committed SUCCEEDED/ALREADY_SELECTED/NEEDS_CONFIRMATION across surviving tasks.
+  const syncedTasks = synchronizeProtectedOutcomesAcrossTasks(mergedTasks, advEntries);
+
+  const newLogDeltaCount = Math.max(
+    0,
+    (advancedGrab.logs || []).length - startLogCount,
+  );
+  const newTickLogs =
+    newLogDeltaCount > 0 ? (advancedGrab.logs || []).slice(0, newLogDeltaCount) : [];
+  const mergedLogs = [...newTickLogs, ...(live.logs || [])].slice(0, MAX_GRAB_LOGS);
+
+  const nextStopped = Boolean(live.stopped || advancedGrab.stopped);
+  const nextStopReason = live.stopReason || advancedGrab.stopReason || "";
+  const hasRemainingRunnable = syncedTasks.some(
+    (t) => t.enabled && !isGrabTaskDone(t),
+  );
+  const nextRunning =
+    Boolean(live.running) && !nextStopped && hasRemainingRunnable;
+
+  const reconciled = {
+    ...live,
+    running: nextRunning,
+    stopped: nextStopped,
+    stopReason: nextStopReason,
+    totalTicks: Math.max(live.totalTicks || 0, advancedGrab.totalTicks || 0),
+    lastTickAtMs: advancedGrab.lastTickAtMs ?? live.lastTickAtMs ?? null,
+    updatedAtMs: nowMs,
+    prewarmedMarks: {
+      ...(live.prewarmedMarks || {}),
+      ...(advancedGrab.prewarmedMarks || {}),
+    },
+    tasks: syncedTasks,
+    logs: mergedLogs,
+  };
+  reconciled.nextWakeAtMs = computeNextGrabWakeMs(reconciled, nowMs);
+  return { state: reconciled, discardedClearedQueue: false };
 }
 
 export function createInitialGrabState() {
@@ -377,38 +495,28 @@ export function applyGrabQueueUpdate(prevState, payload = {}, nowMs = Date.now()
   };
 
   if (payload.merge === true && Array.isArray(payload.localTasks)) {
-    // Atomic server-side merge: update/insert localTasks while leaving cloud-only tasks untouched
-    // in authoritative Durable Object state (eliminates client GET->PUT race reopening completed tasks).
+    // Atomic server-side merge: update/insert localTasks while keeping ALL cloud-only tasks
+    // and their full backup target lists intact (never strip shared targets from backup groups!).
     const seenLocalIds = new Set();
     const mergedLocalTasks = [];
-    const coveredLocalTargets = [];
 
     for (let idx = 0; idx < payload.localTasks.length; idx++) {
       const normalized = normalizeWithAuthoritativeProtection(payload.localTasks[idx], idx);
       if (!normalized || seenLocalIds.has(normalized.id)) continue;
       seenLocalIds.add(normalized.id);
       mergedLocalTasks.push(normalized);
-      for (const tg of normalized.targets) {
-        coveredLocalTargets.push(tg);
-      }
     }
 
     const preservedCloudTasks = [];
     for (const cloudTask of prevTasks) {
       if (seenLocalIds.has(cloudTask.id)) continue;
-      // Drop any duplicate target already absorbed into an incoming local task
-      // (its authoritative protected state was already merged above).
-      const remainingTargets = (cloudTask.targets || []).filter(
-        (ct) => !coveredLocalTargets.some((lt) => targetsReferToSameEnrollment(ct, lt)),
-      );
-      if (remainingTargets.length === 0) continue;
-      preservedCloudTasks.push({
-        ...cloudTask,
-        targets: remainingTargets,
-      });
+      preservedCloudTasks.push(cloudTask);
     }
 
-    base.tasks = deduplicateTaskList([...mergedLocalTasks, ...preservedCloudTasks]);
+    const combined = [...mergedLocalTasks, ...preservedCloudTasks];
+    base.tasks = resetOutcomes
+      ? combined
+      : synchronizeProtectedOutcomesAcrossTasks(combined, prevEntries);
   } else if (Array.isArray(payload.tasks)) {
     const seenIds = new Set();
     const nextTasks = [];
@@ -418,7 +526,9 @@ export function applyGrabQueueUpdate(prevState, payload = {}, nowMs = Date.now()
       seenIds.add(normalized.id);
       nextTasks.push(normalized);
     }
-    base.tasks = deduplicateTaskList(nextTasks);
+    base.tasks = resetOutcomes
+      ? nextTasks
+      : synchronizeProtectedOutcomesAcrossTasks(nextTasks, prevEntries);
   }
 
   base.createdAtMs = base.createdAtMs || nowMs;
@@ -812,7 +922,9 @@ export async function stepCloudGrabEngine({
           res.status === "SUCCESS"
             ? `抢课成功（${candidate.resolvedSectionId || candidate.teachingClassId || candidate.courseCode}）`
             : `已在已选名单（${candidate.courseCode}）`;
-        // Sync any sibling task targeting the same enrollment so it skips redundant writes.
+        // Sync any sibling task targeting the same enrollment so it skips redundant writes
+        // and immediately satisfies `isGrabTaskDone(siblingTask)` (avoiding unneeded backup enrollments!).
+        const extraResolvedIds = Array.isArray(res.sectionIds) ? res.sectionIds : [];
         for (const siblingTask of next.tasks) {
           for (const siblingTarget of siblingTask.targets || []) {
             if (siblingTask.id === task.id && siblingTarget.id === candidate.id) {
@@ -820,7 +932,9 @@ export async function stepCloudGrabEngine({
             }
             if (
               !COMPLETED_OUTCOMES.has(siblingTarget.outcome) &&
-              targetsReferToSameEnrollment(siblingTarget, candidate)
+              targetsReferToSameEnrollment(siblingTarget, candidate, {
+                extraSectionIdsB: extraResolvedIds,
+              })
             ) {
               siblingTarget.outcome = "ALREADY_SELECTED";
               siblingTarget.resolvedSectionId =
