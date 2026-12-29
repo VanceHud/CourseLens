@@ -147,3 +147,17 @@ jobs:
           cache: true
       - run: flutter pub get
       - run: flutter build ios --release --no-codesign
+      - name: Package Unsigned iOS IPA
+        run: |
+          rm -rf build/ios/ipa-staging build/ios/CourseLens-ios-unsigned.ipa
+          mkdir -p build/ios/ipa-staging/Payload
+          ditto build/ios/iphoneos/Runner.app build/ios/ipa-staging/Payload/Runner.app
+          (cd build/ios/ipa-staging && zip -ry ../CourseLens-ios-unsigned.ipa Payload)
+          test -s build/ios/CourseLens-ios-unsigned.ipa
+          (set +o pipefail; unzip -l build/ios/CourseLens-ios-unsigned.ipa | grep -q "Payload/Runner.app/Info.plist")
+      - uses: actions/upload-artifact@v7
+        continue-on-error: true
+        with:
+          name: courselens-ios-unsigned-ipa
+          path: build/ios/CourseLens-ios-unsigned.ipa
+          retention-days: 3
