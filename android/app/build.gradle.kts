@@ -7,7 +7,10 @@ plugins {
 
 android {
     namespace = "dev.courselens.courselens"
-    compileSdk = flutter.compileSdkVersion
+    // Override Flutter 3.50.4's default compileSdk (36) to 37.
+    // flutter_local_notifications 23.x pulls in androidx.core:core:1.19.0
+    // whose AAR metadata declares minCompileSdk=37.
+    compileSdk = 37
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
