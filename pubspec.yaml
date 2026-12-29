@@ -15,7 +15,10 @@ dependencies:
   flutter:
     sdk: flutter
   flutter_foreground_task: ^11.0.3
-  flutter_inappwebview: ^6.1.5
+  # 6.2.0-beta.3 fixes AGP 9.x compatibility: flutter_inappwebview_android
+  # 1.2.0-beta.3 replaces getDefaultProguardFile('proguard-android.txt')
+  # (removed in AGP 9) with 'proguard-android-optimize.txt'.
+  flutter_inappwebview: ^6.2.0-beta.3
   flutter_local_notifications: ^23.2.0
   flutter_localizations:
     sdk: flutter
