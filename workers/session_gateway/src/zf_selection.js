@@ -681,6 +681,7 @@ export async function submitZfGrabSelection({
   requireExactMatch = true,
   confirmed = false,
   sessionIsCurrent = () => true,
+  beforeWriteGuard = null,
   effectiveBaseUrl,
   jar,
   policy,
@@ -798,6 +799,43 @@ export async function submitZfGrabSelection({
   if (!sessionIsCurrent()) {
     return { status: "SESSION_EXPIRED", message: "会话已切换，选课未提交" };
   }
+
+  const resolvedSectionIds = [
+    chosenSection.doJxbId,
+    chosenSection.jxbId,
+    chosenSection.id,
+    chosenSection.name,
+  ].filter(Boolean);
+
+  // Write-boundary cross-task guard: once the concrete scope + course + section IDs are resolved,
+  // verify no other task in the cloud queue already holds NEEDS_CONFIRMATION or SUCCEEDED/ALREADY_SELECTED
+  // for this exact enrollment before firing any HTTP selection POST (Security Redline #3).
+  if (typeof beforeWriteGuard === "function") {
+    const resolvedGuard = beforeWriteGuard({
+      scopeId: foundScope.id,
+      courseCode: foundOffer.id,
+      sectionIds: resolvedSectionIds,
+    });
+    if (resolvedGuard?.kind === "NEEDS_CONFIRMATION") {
+      return {
+        status: "DUPLICATE_NEEDS_CONFIRMATION",
+        message: `同教学班在任务「${resolvedGuard.task.name}」存在超时未决写操作，写入边界已拦截重复选课 POST（红线 #3）`,
+        courseName: foundOffer.name,
+        sectionId: chosenSection.doJxbId,
+        sectionIds: resolvedSectionIds,
+      };
+    }
+    if (resolvedGuard?.kind === "COMPLETED") {
+      return {
+        status: "DUPLICATE_ALREADY_SELECTED",
+        message: `同教学班已由任务「${resolvedGuard.task.name}」选入，写入边界已跳过重复选课 POST`,
+        courseName: foundOffer.name,
+        sectionId: chosenSection.doJxbId,
+        sectionIds: resolvedSectionIds,
+      };
+    }
+  }
+
   try {
     const submitRes = await transport.request({
       method: "POST",
@@ -816,6 +854,7 @@ export async function submitZfGrabSelection({
       message: status === "SUCCESS" ? "选课成功" : (extractZfMessage(submitRes.text) || status),
       courseName: foundOffer.name,
       sectionId: chosenSection.doJxbId,
+      sectionIds: resolvedSectionIds,
     };
   } catch (err) {
     // Security Redline #3: Preserve RESULT_UNKNOWN without retrying write POST!
@@ -826,6 +865,7 @@ export async function submitZfGrabSelection({
         message: err.message,
         courseName: foundOffer.name,
         sectionId: chosenSection.doJxbId,
+        sectionIds: resolvedSectionIds,
       };
     }
     return {
@@ -833,6 +873,7 @@ export async function submitZfGrabSelection({
       message: "选课响应无法确认，请核对已选名单",
       courseName: foundOffer.name,
       sectionId: chosenSection.doJxbId,
+      sectionIds: resolvedSectionIds,
     };
   }
 }

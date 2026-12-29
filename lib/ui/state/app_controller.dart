@@ -8746,7 +8746,11 @@ class AppController extends ChangeNotifier {
     );
   }
 
-  /// 将本地抢课队列配置同步至云端 Durable Object（`PUT /v1/grab/queue`，仅同步配置，不触发教务写请求）。
+  /// 将本地抢课队列与云端最新任务合并同步至云端 Durable Object（`GET /v1/grab` 后再 `PUT /v1/grab/queue`）：
+  /// - 同 ID 任务以本机最新配置更新；
+  /// - 仅本机存在的任务追加至云端；
+  /// - 仅云端存在的任务完整保留，绝不静默删除；
+  /// - 若同步前无法读取最新云端状态则中止提交，防止以不完整列表覆盖云端独有任务。
   Future<CloudGrabSnapshot?> syncLocalGrabQueueToCloud({
     int pollIntervalSec = 2,
     int scavengeIntervalSec = 10,
@@ -8765,31 +8769,71 @@ class AppController extends ChangeNotifier {
       _bindGrabSessionForCurrentContext();
     }
     final localTasks = _grabSession?.tasks() ?? const <GrabTask>[];
-    if (localTasks.isEmpty) {
-      lastError = '本地抢课队列为空，请先在「课程」页添加候选志愿后再同步到云端';
-      statusMessage = lastError!;
-      notifyListeners();
-      return null;
-    }
 
     return _runWithFlag(
       (value) => isMutatingCloudState = value,
       clearError: true,
       () async {
+        // 1. 写入前必须拉取最新云端任务快照；拉取失败直接中止，严禁用不完整列表覆盖远端。
+        final CloudGrabSnapshot latestCloud;
+        try {
+          latestCloud = await WorkerSessionHttpEngine.fetchCloudGrab(
+            workerBaseUrl: creds.workerUrl,
+            apiKey: creds.apiKey,
+            client: _workerHttpClient,
+          );
+          cloudGrabSnapshot = latestCloud;
+        } on AcademicException catch (error) {
+          lastError =
+              '合并同步已中止：无法读取最新云端任务列表（${error.status.name}：${error.message}），已取消提交以防误删云端独有任务';
+          statusMessage = lastError!;
+          return null;
+        } catch (error) {
+          lastError = '合并同步已中止：无法读取最新云端任务列表（$error），已取消提交以防误删云端独有任务';
+          statusMessage = lastError!;
+          return null;
+        }
+
+        // 2. 本机队列为空时绝不清空云端独有任务（显式清空仅走「清空云端队列」二次确认入口）。
+        if (localTasks.isEmpty) {
+          if (latestCloud.tasks.isNotEmpty) {
+            statusMessage =
+                '本机队列为空，已保留云端现有 ${latestCloud.tasks.length} 项独有任务（如需清空请使用「清空云端队列」）';
+            await loadCloudTasks(silent: true);
+            return latestCloud;
+          }
+          lastError = '本地与云端抢课队列均为空，请先在「课程」页添加候选志愿后再同步到云端';
+          statusMessage = lastError!;
+          return null;
+        }
+
+        // 3. 按任务 ID 合并本机队列与云端独有任务后再提交 PUT /v1/grab/queue。
+        final merged = CloudGrabSnapshot.mergeLocalAndCloudTasks(
+          localTasks: localTasks,
+          cloudTasks: latestCloud.tasks,
+          resetOutcomes: resetOutcomes,
+        );
+
         try {
           final snap = await WorkerSessionHttpEngine.putCloudGrabQueue(
             workerBaseUrl: creds.workerUrl,
             apiKey: creds.apiKey,
-            queuePayload: CloudGrabSnapshot.payloadFromLocalQueue(
-              localTasks,
+            queuePayload: CloudGrabSnapshot.mergedQueuePayload(
+              merged: merged,
               pollIntervalSec: pollIntervalSec,
               scavengeIntervalSec: scavengeIntervalSec,
+              maxAttemptsPerTarget: latestCloud.maxAttemptsPerTarget,
               resetOutcomes: resetOutcomes,
             ),
             client: _workerHttpClient,
           );
           cloudGrabSnapshot = snap;
-          statusMessage = '已同步 ${snap.taskCount} 项抢课志愿至云端网关（待确认启动）';
+          if (merged.preservedCloudOnlyCount > 0) {
+            statusMessage =
+                '已合并同步至云端（共 ${snap.taskCount} 项：同步 ${localTasks.length} 项本机任务，保留 ${merged.preservedCloudOnlyCount} 项仅云端任务）';
+          } else {
+            statusMessage = '已合并同步 ${snap.taskCount} 项抢课志愿至云端网关（待确认启动）';
+          }
           await loadCloudTasks(silent: true);
           return snap;
         } on AcademicException catch (error) {
@@ -8839,14 +8883,41 @@ class AppController extends ChangeNotifier {
       (value) => isMutatingCloudState = value,
       clearError: true,
       () async {
+        CloudGrabMergeResult? mergedResult;
+        if (syncLocalFirst && localTasks.isNotEmpty) {
+          // 启动前同步本机配置时同样先拉取云端最新任务并做合并，发送 merge: true + localTasks 与兼容 tasks。
+          try {
+            final latestCloud = await WorkerSessionHttpEngine.fetchCloudGrab(
+              workerBaseUrl: creds.workerUrl,
+              apiKey: creds.apiKey,
+              client: _workerHttpClient,
+            );
+            cloudGrabSnapshot = latestCloud;
+            mergedResult = CloudGrabSnapshot.mergeLocalAndCloudTasks(
+              localTasks: localTasks,
+              cloudTasks: latestCloud.tasks,
+            );
+          } on AcademicException catch (error) {
+            lastError =
+                '启动云端抢课已中止：无法读取最新云端任务列表（${error.status.name}：${error.message}），已取消提交以防误删云端独有任务';
+            statusMessage = lastError!;
+            return null;
+          } catch (error) {
+            lastError =
+                '启动云端抢课已中止：无法读取最新云端任务列表（$error），已取消提交以防误删云端独有任务';
+            statusMessage = lastError!;
+            return null;
+          }
+        }
+
         try {
           final snap = await WorkerSessionHttpEngine.startCloudGrab(
             workerBaseUrl: creds.workerUrl,
             apiKey: creds.apiKey,
             confirmed: true,
-            tasks: (syncLocalFirst && localTasks.isNotEmpty)
-                ? localTasks.map(CloudGrabTaskView.payloadFromLocalTask).toList()
-                : null,
+            merge: mergedResult != null,
+            localTasks: mergedResult?.localTasksPayload,
+            tasks: mergedResult?.tasksPayload,
             pollIntervalSec: pollIntervalSec,
             scavengeIntervalSec: scavengeIntervalSec,
             client: _workerHttpClient,

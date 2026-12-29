@@ -665,6 +665,8 @@ class WorkerSessionHttpEngine implements HttpEngine {
     required String workerBaseUrl,
     required String apiKey,
     required bool confirmed,
+    bool merge = false,
+    List<Map<String, Object?>>? localTasks,
     List<Map<String, Object?>>? tasks,
     int? pollIntervalSec,
     int? scavengeIntervalSec,
@@ -686,6 +688,8 @@ class WorkerSessionHttpEngine implements HttpEngine {
       subPath: '/v1/grab/start',
       body: <String, Object?>{
         'confirmed': true,
+        if (merge) 'merge': true,
+        'localTasks': ?localTasks,
         'tasks': ?tasks,
         'pollIntervalSec': ?pollIntervalSec,
         'scavengeIntervalSec': ?scavengeIntervalSec,

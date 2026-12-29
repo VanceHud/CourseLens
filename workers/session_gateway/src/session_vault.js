@@ -38,6 +38,7 @@ import {
   createInitialGrabState,
   formatGrabSnapshot,
   isGrabTaskDone,
+  reconcileLiveGrabTickResult,
   stepCloudGrabEngine,
 } from "./grab_engine.js";
 import {
@@ -210,6 +211,7 @@ export class PortalSessionVault {
     this._hydratePromise = null;
     this._loginPromise = null;
     this._grabStepPromise = null;
+    this._grabRevision = 0;
     this._jar = new ServerCookieJar();
     this._fingerprint = "";
     this._meta = null;
@@ -878,6 +880,7 @@ export class PortalSessionVault {
       if (path === "/v1/grab/pause" && method === "POST") {
         await this._ensureHydrated(config);
         const nowMs = this._now();
+        this._grabRevision += 1;
         this._grab.running = false;
         this._grab.updatedAtMs = nowMs;
         appendGrabLog(this._grab, { status: "PAUSED", message: "用户已暂停云端抢课轮询" }, nowMs);
@@ -890,6 +893,7 @@ export class PortalSessionVault {
       }
       if (path === "/v1/grab" && method === "DELETE") {
         await this._ensureHydrated(config);
+        this._grabRevision += 1;
         this._grab = createInitialGrabState();
         await this._persistGrab();
         await this._scheduleNextAlarm(config, this._vaultEpoch);
@@ -1220,8 +1224,14 @@ export class PortalSessionVault {
   async _handleUpdateGrabQueue(request, config) {
     await this._ensureHydrated(config);
     const body = await this._readJsonBody(request);
+    // Serialize queue mutations behind any in-flight tick so newly committed
+    // SUCCEEDED / NEEDS_CONFIRMATION outcomes are never lost or clobbered.
+    if (this._grabStepPromise) {
+      await this._grabStepPromise.catch(() => {});
+    }
     const nowMs = this._now();
     // Security Redline #2: Updating queue NEVER auto-starts write loop!
+    this._grabRevision += 1;
     this._grab = applyGrabQueueUpdate(this._grab, body, nowMs);
     await this._persistGrab();
     await this._scheduleNextAlarm(config, this._vaultEpoch);
@@ -1239,8 +1249,12 @@ export class PortalSessionVault {
         400,
       );
     }
+    if (this._grabStepPromise) {
+      await this._grabStepPromise.catch(() => {});
+    }
     const nowMs = this._now();
-    if (Array.isArray(body.tasks)) {
+    if (Array.isArray(body.tasks) || (body.merge === true && Array.isArray(body.localTasks))) {
+      this._grabRevision += 1;
       this._grab = applyGrabQueueUpdate(this._grab, body, nowMs);
     }
     const runnable = (this._grab.tasks || []).filter((t) => t.enabled && !isGrabTaskDone(t));
@@ -1291,6 +1305,8 @@ export class PortalSessionVault {
       return this._grabStepPromise;
     }
     const tickEpoch = this._vaultEpoch;
+    const tickRevision = this._grabRevision;
+    const startLogCount = (this._grab.logs || []).length;
     const promise = (async () => {
       const policy = {
         allowedHosts: config.allowedHosts,
@@ -1328,7 +1344,7 @@ export class PortalSessionVault {
             forceRefresh: true,
           });
         },
-        selectFn: async (target, task) => {
+        selectFn: async (target, task, { beforeWriteGuard } = {}) => {
           let meta;
           try {
             meta = await ensureReady();
@@ -1344,6 +1360,7 @@ export class PortalSessionVault {
             requireExactMatch: task.requireExactMatch,
             confirmed: true,
             sessionIsCurrent: () => this._vaultEpoch === tickEpoch,
+            beforeWriteGuard,
             effectiveBaseUrl: meta.effectiveBaseUrl,
             jar: this._jar,
             policy,
@@ -1366,6 +1383,7 @@ export class PortalSessionVault {
                 requireExactMatch: task.requireExactMatch,
                 confirmed: true,
                 sessionIsCurrent: () => this._vaultEpoch === tickEpoch,
+                beforeWriteGuard,
                 effectiveBaseUrl: meta.effectiveBaseUrl,
                 jar: this._jar,
                 policy,
@@ -1402,26 +1420,26 @@ export class PortalSessionVault {
 
       if (this._vaultEpoch !== tickEpoch) return;
 
-      if (singleStepTaskId) {
-        // Merge updated single task back while preserving other tasks' `enabled` flags & global `running`.
-        const updatedSingle = advanced.tasks.find((t) => t.id === singleStepTaskId);
-        this._grab = {
-          ...advanced,
-          running: this._grab.running && !advanced.stopped,
-          tasks: this._grab.tasks.map((orig) =>
-            orig.id === singleStepTaskId && updatedSingle
-              ? { ...updatedSingle, enabled: orig.enabled }
-              : orig,
-          ),
-        };
-      } else {
-        this._grab = advanced;
-      }
+      const { state: reconciled, discardedClearedQueue } = reconcileLiveGrabTickResult(
+        this._grab,
+        advanced,
+        {
+          singleStepTaskId,
+          revisionChanged: this._grabRevision !== tickRevision,
+          startLogCount,
+          nowMs: this._now(),
+        },
+      );
+      this._grab = reconciled;
 
       if (this._meta) {
         await this._persistState(config, tickEpoch);
       }
-      await this._persistGrab(tickEpoch);
+      // If the queue was explicitly cleared while this tick was in flight, avoid overwriting
+      // cleared storage with stale state and keep alarm cleared.
+      if (!discardedClearedQueue) {
+        await this._persistGrab(tickEpoch);
+      }
       if (
         Array.isArray(notifications) &&
         notifications.some((n) => n && n.event === "grab_success")
@@ -2411,6 +2429,7 @@ export class PortalSessionVault {
         if (body.requireExactMatch !== undefined) {
           existing.requireExactMatch = Boolean(body.requireExactMatch);
         }
+        this._grabRevision += 1;
         this._grab.updatedAtMs = this._now();
         await this._persistGrab();
         await this._scheduleNextAlarm(config, this._vaultEpoch);
@@ -2454,7 +2473,10 @@ export class PortalSessionVault {
         this._grab.stopped = false;
         this._grab.stopReason = "";
         await this._executeGrabTick(config, { singleStepTaskId: rawId });
-        return jsonOut(200, this._buildTaskDetailPayload(taskId, config));
+        const detail = this._buildTaskDetailPayload(taskId, config);
+        return detail
+          ? jsonOut(200, detail)
+          : jsonOut(200, { ok: true, deleted: true, taskId });
       }
       return jsonOut(404, { status: "NOT_FOUND", error: `未找到云端任务：${taskId}` });
     }
@@ -2462,6 +2484,7 @@ export class PortalSessionVault {
     if (!isRunAction && method === "DELETE") {
       if (taskId.startsWith("grab:")) {
         const rawId = taskId.slice(5);
+        this._grabRevision += 1;
         this._grab.tasks = (this._grab.tasks || []).filter((t) => t.id !== rawId);
         if (this._grab.tasks.length === 0) {
           this._grab.running = false;
