@@ -46,22 +46,6 @@ post_install do |installer|
       config.build_settings.delete 'EXPANDED_CODE_SIGN_IDENTITY'
       config.build_settings['CODE_SIGNING_ALLOWED'] = 'NO'
       config.build_settings['CODE_SIGNING_REQUIRED'] = 'NO'
-
-      # flutter_inappwebview_macos declares WebAuthenticationSession as
-      # conforming to ASWebAuthenticationPresentationContextProviding
-      # (requires presentationAnchor(for:) on macOS 10.14+) but annotates
-      # the method @available(macOS 10.15, *). Flutter 3.50.4's newer
-      # Swift compiler treats this protocol-conformance mismatch as an
-      # error; older compilers only warned. The project deployment target
-      # is macOS 12.0, where both 10.14 and 10.15 APIs are available, so
-      # disabling availability checking for this pod is safe at runtime.
-      # Remove once upstream fixes the annotation mismatch.
-      if target.name == 'flutter_inappwebview_macos'
-        existing = config.build_settings['OTHER_SWIFT_FLAGS'] || '$(inherited)'
-        unless existing.include?('-disable-availability-checking')
-          config.build_settings['OTHER_SWIFT_FLAGS'] = "#{existing} -Xfrontend -disable-availability-checking"
-        end
-      end
     end
   end
 end

@@ -45,6 +45,16 @@ dev_dependencies:
   flutter_lints: ^6.0.0
   test: any
 
+dependency_overrides:
+  # flutter_inappwebview_macos (both stable 1.1.2 and beta 1.2.0-beta.3)
+  # annotates WebAuthenticationSession.presentationAnchor(for:) with
+  # @available(macOS 10.15, *) while the ASWebAuthenticationPresentationContextProviding
+  # protocol requires it on macOS 10.14+. Flutter 3.50.4's newer Swift compiler
+  # treats this as a build error. Use a repository-controlled patched copy with
+  # the annotation lowered to 10.14. Remove this override once upstream fixes it.
+  flutter_inappwebview_macos:
+    path: macos/Patches/flutter_inappwebview_macos
+
 flutter:
   uses-material-design: true
   assets:
