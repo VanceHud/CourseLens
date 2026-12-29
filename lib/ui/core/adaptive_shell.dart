@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../core/feature_flags.dart';
 import '../apple/apple_glass_shell.dart';

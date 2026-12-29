@@ -1,23 +1,23 @@
 plugins {
     id("com.android.application")
-    id("kotlin-android")
-    // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
+    // The Flutter Gradle Plugin must be applied after the Android Gradle plugin.
+    // Kotlin is handled by AGP 9's built-in Kotlin support; the legacy
+    // org.jetbrains.kotlin.android plugin is intentionally not applied.
     id("dev.flutter.flutter-gradle-plugin")
 }
 
 android {
     namespace = "dev.courselens.courselens"
-    compileSdk = flutter.compileSdkVersion
+    // Override Flutter 3.50.4's default compileSdk (36) to 37.
+    // flutter_local_notifications 23.x pulls in androidx.core:core:1.19.0
+    // whose AAR metadata declares minCompileSdk=37.
+    compileSdk = 37
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
         isCoreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
-    }
-
-    kotlinOptions {
-        jvmTarget = JavaVersion.VERSION_17.toString()
     }
 
     defaultConfig {

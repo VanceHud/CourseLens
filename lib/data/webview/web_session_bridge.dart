@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../core/port/http.dart';
 import 'web_session_bridge_stub.dart'
