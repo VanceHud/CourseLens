@@ -1173,3 +1173,599 @@ test("monitor:schedule defaults OFF (lazy keep-alive), detects room/time/drop ch
   );
   assert.equal(harness.getScheduledAlarm(), null, "Turning monitor:schedule OFF must deleteAlarm()");
 });
+
+test("Cloud Grab atomic merge (merge: true + localTasks) preserves cloud-only tasks and never reopens completed enrollments across GET->PUT race", async (t) => {
+  let selectSubmitHits = 0;
+
+  const mockPortal = await startLocalMockServer(async (req, res) => {
+    const u = new URL(req.url, "http://127.0.0.1");
+    const bodyText = await readReqBody(req);
+    if (u.pathname === "/jwglxt/xtgl/index_cxYhxxIndex.html") {
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      res.end('<div class="infoContentTitle">竞态保护-20240010</div>');
+      return;
+    }
+    if (u.pathname === "/jwglxt/xsxk/zzxkyzb_cxZzxkYzbIndex.html") {
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      res.end(`
+        <html><body>
+          <input type="hidden" id="firstKklxdm" value="01" />
+          <input type="hidden" id="firstXkkzId" value="ROUND_1" />
+          <input type="hidden" id="firstNjdmId" value="2024" />
+          <input type="hidden" id="firstZyhId" value="CS01" />
+          <input type="hidden" id="firstKklxmc" value="主修课程" />
+        </body></html>
+      `);
+      return;
+    }
+    if (u.pathname === "/jwglxt/xsxk/zzxkyzb_cxZzxkYzbDisplay.html") {
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      res.end('<input type="hidden" name="rlkz" value="1" />');
+      return;
+    }
+    if (u.pathname === "/jwglxt/xsxk/zzxkyzb_cxZzxkYzbPartDisplay.html") {
+      res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+      res.end(
+        JSON.stringify({
+          tmpList: [
+            { kch_id: "MATH101", kcmc: "高等数学", xf: "5.0" },
+            { kch_id: "PHYS201", kcmc: "大学物理", xf: "4.0" },
+          ],
+        }),
+      );
+      return;
+    }
+    if (u.pathname === "/jwglxt/xsxk/zzxkyzbjk_cxJxbWithKchZzxkYzb.html") {
+      const params = new URLSearchParams(bodyText);
+      const kch = params.get("kch_id");
+      res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+      if (kch === "MATH101") {
+        res.end(
+          JSON.stringify({
+            tmpList: [
+              { do_jxb_id: "DO_MATH_1", jxb_id: "JXB_MATH_1", jxbmc: "高数01班", jsxm: "李老师", jxbrl: 60, yxzrs: 50 },
+            ],
+          }),
+        );
+      } else {
+        res.end(
+          JSON.stringify({
+            tmpList: [
+              { do_jxb_id: "DO_PHYS_1", jxb_id: "JXB_PHYS_1", jxbmc: "物理01班", jsxm: "张老师", jxbrl: 60, yxzrs: 50 },
+            ],
+          }),
+        );
+      }
+      return;
+    }
+    if (u.pathname === "/jwglxt/xsxk/zzxkyzbjk_xkBcZyZzxkYzb.html" && req.method === "POST") {
+      selectSubmitHits += 1;
+      res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+      res.end('{"flag":"1","msg":"选课成功"}');
+      return;
+    }
+    res.writeHead(404);
+    res.end("not found");
+  });
+  t.after(() => mockPortal.close());
+
+  let virtualNow = 1_795_000_000_000;
+  const env = {
+    COURSELENS_API_KEY: "merge-race-key",
+    GRAB_ENABLED: "true",
+    PORTAL_URL: `${mockPortal.origin}/jwglxt`,
+    PORTAL_USERNAME: "20240010",
+    PORTAL_COOKIES: "JSESSIONID=MERGE_RACE_SID",
+    __ALLOW_LOOPBACK_FOR_TEST: true,
+    __NOW_FN: () => virtualNow,
+  };
+  const harness = createDurableObjectHarness(env);
+  env.SESSION_VAULT = harness.namespace;
+  const authHdr = {
+    Authorization: "Bearer merge-race-key",
+    "Content-Type": "application/json",
+  };
+
+  // 1. Seed cloud with Math + cloud-only Physics (both PENDING initially)
+  const seedRes = await worker.fetch(
+    new Request("https://worker.example.dev/v1/grab/queue", {
+      method: "PUT",
+      headers: authHdr,
+      body: JSON.stringify({
+        pollIntervalSec: 2,
+        tasks: [
+          {
+            id: "task-MATH101-JXB_MATH_1",
+            name: "高等数学",
+            mode: "IMMEDIATE",
+            targets: [{ id: "m1", courseCode: "MATH101", teachingClassId: "JXB_MATH_1", priority: 1 }],
+          },
+          {
+            id: "task-PHYS201-JXB_PHYS_1",
+            name: "大学物理（云端独有）",
+            mode: "SCAVENGE",
+            targets: [{ id: "p1", courseCode: "PHYS201", teachingClassId: "JXB_PHYS_1", priority: 1 }],
+          },
+        ],
+      }),
+    }),
+    env,
+  );
+  assert.equal(seedRes.status, 200);
+
+  // 2. Client snapshots GET /v1/grab while both are PENDING (stale snapshot)
+  const staleClientSnap = await (
+    await worker.fetch(new Request("https://worker.example.dev/v1/grab", { headers: authHdr }), env)
+  ).json();
+  assert.equal(staleClientSnap.tasks[0].targets[0].outcome, "PENDING");
+  assert.equal(staleClientSnap.tasks[1].targets[0].outcome, "PENDING");
+
+  // 3. Before client writes back, cloud grab runs and SUCCEEDS on both Math and Physics!
+  const startRes = await worker.fetch(
+    new Request("https://worker.example.dev/v1/grab/start", {
+      method: "POST",
+      headers: authHdr,
+      body: JSON.stringify({ confirmed: true }),
+    }),
+    env,
+  );
+  assert.equal(startRes.status, 200);
+  const afterRun = await startRes.json();
+  assert.equal(selectSubmitHits, 2);
+  assert.equal(afterRun.tasks[0].targets[0].outcome, "SUCCEEDED");
+  assert.equal(afterRun.tasks[1].targets[0].outcome, "SUCCEEDED");
+
+  // 4. Client now submits stale merge sync (merge: true + localTasks=[Math edited] + stale fallback tasks=[Math(PENDING), Physics(PENDING)])
+  const mergeRes = await worker.fetch(
+    new Request("https://worker.example.dev/v1/grab/queue", {
+      method: "PUT",
+      headers: authHdr,
+      body: JSON.stringify({
+        merge: true,
+        localTasks: [
+          {
+            id: "task-MATH101-JXB_MATH_1",
+            name: "高等数学",
+            mode: "SCHEDULED",
+            startAtEpochSeconds: Math.floor(virtualNow / 1000) + 60,
+            targets: [
+              { id: "m1", courseCode: "MATH101", teachingClassId: "JXB_MATH_1", priority: 1, outcome: "PENDING" },
+            ],
+          },
+        ],
+        tasks: [
+          {
+            id: "task-MATH101-JXB_MATH_1",
+            name: "高等数学",
+            mode: "SCHEDULED",
+            startAtEpochSeconds: Math.floor(virtualNow / 1000) + 60,
+            targets: [
+              { id: "m1", courseCode: "MATH101", teachingClassId: "JXB_MATH_1", priority: 1, outcome: "PENDING" },
+            ],
+          },
+          {
+            id: "task-PHYS201-JXB_PHYS_1",
+            name: "大学物理（云端独有）",
+            mode: "SCAVENGE",
+            targets: [
+              { id: "p1", courseCode: "PHYS201", teachingClassId: "JXB_PHYS_1", priority: 1, outcome: "PENDING" },
+            ],
+          },
+        ],
+      }),
+    }),
+    env,
+  );
+  assert.equal(mergeRes.status, 200);
+  const afterMerge = await mergeRes.json();
+  assert.equal(afterMerge.tasks.length, 2);
+  const mathAfter = afterMerge.tasks.find((tk) => tk.id === "task-MATH101-JXB_MATH_1");
+  const physAfter = afterMerge.tasks.find((tk) => tk.id === "task-PHYS201-JXB_PHYS_1");
+  assert.equal(mathAfter.mode, "SCHEDULED", "Local schedule edit must still apply");
+  assert.equal(mathAfter.targets[0].outcome, "SUCCEEDED", "Completed Math must NEVER reopen to PENDING");
+  assert.equal(physAfter.targets[0].outcome, "SUCCEEDED", "Cloud-only completed Physics must NEVER reopen to PENDING");
+
+  // 5. Even legacy non-merge PUT (without merge: true) must NOT downgrade SUCCEEDED to PENDING!
+  const legacyPutRes = await worker.fetch(
+    new Request("https://worker.example.dev/v1/grab/queue", {
+      method: "PUT",
+      headers: authHdr,
+      body: JSON.stringify({
+        tasks: [
+          {
+            id: "task-MATH101-JXB_MATH_1",
+            name: "高等数学",
+            mode: "IMMEDIATE",
+            targets: [{ id: "m1", courseCode: "MATH101", teachingClassId: "JXB_MATH_1", priority: 1, outcome: "PENDING" }],
+          },
+          {
+            id: "task-PHYS201-JXB_PHYS_1",
+            name: "大学物理（云端独有）",
+            mode: "SCAVENGE",
+            targets: [{ id: "p1", courseCode: "PHYS201", teachingClassId: "JXB_PHYS_1", priority: 1, outcome: "NO_CAPACITY" }],
+          },
+        ],
+      }),
+    }),
+    env,
+  );
+  assert.equal(legacyPutRes.status, 200);
+  const afterLegacy = await legacyPutRes.json();
+  assert.equal(afterLegacy.tasks[0].targets[0].outcome, "SUCCEEDED");
+  assert.equal(afterLegacy.tasks[1].targets[0].outcome, "SUCCEEDED");
+
+  // 6. Advancing alarm / step must dispatch ZERO extra selection POSTs!
+  virtualNow += 5000;
+  await harness.getVault().alarm();
+  assert.equal(selectSubmitHits, 2, "Completed enrollments must never fire duplicate POSTs after sync");
+
+  // 7. Explicit DELETE /v1/grab still clears queue cleanly
+  const delRes = await worker.fetch(
+    new Request("https://worker.example.dev/v1/grab", { method: "DELETE", headers: authHdr }),
+    env,
+  );
+  assert.equal(delRes.status, 200);
+  assert.equal((await delRes.json()).tasks.length, 0);
+});
+
+test("Cross-task target dedupe & Redline #3 write-boundary guard prevent duplicate POSTs across CLI + App task IDs and auto-scoped sections", async (t) => {
+  let selectSubmitHits = 0;
+  let chosenVerifyHits = 0;
+  let portalBehavior = "timeout";
+  let chosenIncludesPe = false;
+
+  const mockPortal = await startLocalMockServer(async (req, res) => {
+    const u = new URL(req.url, "http://127.0.0.1");
+    if (u.pathname === "/jwglxt/xtgl/index_cxYhxxIndex.html") {
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      res.end('<div class="infoContentTitle">去重红线-20240011</div>');
+      return;
+    }
+    if (u.pathname === "/jwglxt/xsxk/zzxkyzb_cxZzxkYzbIndex.html") {
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      res.end(`
+        <html><body>
+          <input type="hidden" id="firstKklxdm" value="01" />
+          <input type="hidden" id="firstXkkzId" value="ROUND_1" />
+          <input type="hidden" id="firstNjdmId" value="2024" />
+          <input type="hidden" id="firstZyhId" value="CS01" />
+          <input type="hidden" id="firstKklxmc" value="主修课程" />
+        </body></html>
+      `);
+      return;
+    }
+    if (u.pathname === "/jwglxt/xsxk/zzxkyzb_cxZzxkYzbDisplay.html") {
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      res.end('<input type="hidden" name="rlkz" value="1" />');
+      return;
+    }
+    if (u.pathname === "/jwglxt/xsxk/zzxkyzb_cxZzxkYzbPartDisplay.html") {
+      res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+      res.end(
+        JSON.stringify({
+          tmpList: [{ kch_id: "PE101", kcmc: "体育篮球", xf: "1.0" }],
+        }),
+      );
+      return;
+    }
+    if (u.pathname === "/jwglxt/xsxk/zzxkyzbjk_cxJxbWithKchZzxkYzb.html") {
+      res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+      // Note distinct jxb_id ("JXB_PE_ALIAS") vs do_jxb_id ("DO_JXB_PE_999") to test resolved-section guard!
+      res.end(
+        JSON.stringify({
+          tmpList: [
+            {
+              do_jxb_id: "DO_JXB_PE_999",
+              jxb_id: "JXB_PE_ALIAS",
+              jxbmc: "篮球01班",
+              jsxm: "王老师",
+              jxbrl: 30,
+              yxzrs: 29,
+            },
+          ],
+        }),
+      );
+      return;
+    }
+    if (u.pathname === "/jwglxt/xsxk/zzxkyzbjk_xkBcZyZzxkYzb.html" && req.method === "POST") {
+      selectSubmitHits += 1;
+      if (portalBehavior === "timeout") {
+        setTimeout(() => {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end('{"flag":"1"}');
+        }, 250);
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+      res.end('{"flag":"1","msg":"选课成功"}');
+      return;
+    }
+    if (u.pathname === "/jwglxt/xsxk/zzxkyzb_cxZzxkYzbChoosedDisplay.html") {
+      chosenVerifyHits += 1;
+      res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+      res.end(
+        JSON.stringify({
+          tmpList: chosenIncludesPe
+            ? [{ kch_id: "PE101", kcmc: "体育篮球", do_jxb_id: "DO_JXB_PE_999", jxb_id: "JXB_PE_ALIAS" }]
+            : [],
+        }),
+      );
+      return;
+    }
+    res.writeHead(404);
+    res.end("not found");
+  });
+  t.after(() => mockPortal.close());
+
+  let virtualNow = 1_796_000_000_000;
+  const env = {
+    COURSELENS_API_KEY: "dedupe-redline-key",
+    GRAB_ENABLED: "true",
+    PORTAL_URL: `${mockPortal.origin}/jwglxt`,
+    PORTAL_USERNAME: "20240011",
+    PORTAL_COOKIES: "JSESSIONID=DEDUPE_SID",
+    __ALLOW_LOOPBACK_FOR_TEST: true,
+    __UPSTREAM_TIMEOUT_MS: 60,
+    __NOW_FN: () => virtualNow,
+  };
+  const harness = createDurableObjectHarness(env);
+  env.SESSION_VAULT = harness.namespace;
+  const authHdr = {
+    Authorization: "Bearer dedupe-redline-key",
+    "Content-Type": "application/json",
+  };
+
+  // Part 1: Merge deduplication across CLI task ID (`cli-PE101`) & App task ID (`task-PE101-JXB_PE_ALIAS`)
+  // preserves NEEDS_CONFIRMATION without keeping two separate writable tasks!
+  await harness.storage.put("v1:grab", {
+    running: false,
+    stopped: false,
+    stopReason: "",
+    pollIntervalSec: 2,
+    scavengeIntervalSec: 10,
+    maxAttemptsPerTarget: 0,
+    totalTicks: 1,
+    tasks: [
+      {
+        id: "cli-PE101",
+        name: "CLI 体育篮球",
+        mode: "IMMEDIATE",
+        startAtEpochSeconds: null,
+        requireExactMatch: true,
+        enabled: true,
+        lastRunAtMs: virtualNow - 2000,
+        lastSummary: "待只读核验",
+        targets: [
+          {
+            id: "cli-PE101-JXB_PE_ALIAS-1",
+            courseCode: "PE101",
+            courseName: "CLI 体育篮球",
+            teachingClassId: "JXB_PE_ALIAS",
+            scopeId: "",
+            teacher: "王老师",
+            timeSlot: "",
+            priority: 1,
+            outcome: "NEEDS_CONFIRMATION",
+            attempts: 1,
+            confirmations: 1,
+            resolvedSectionId: "DO_JXB_PE_999",
+            lastMessage: "写请求超时未决",
+            updatedAtMs: virtualNow - 2000,
+          },
+        ],
+      },
+    ],
+    logs: [],
+  });
+  harness.evictAndRecreateVault();
+
+  const dedupeRes = await worker.fetch(
+    new Request("https://worker.example.dev/v1/grab/queue", {
+      method: "PUT",
+      headers: authHdr,
+      body: JSON.stringify({
+        merge: true,
+        localTasks: [
+          {
+            id: "task-PE101-JXB_PE_ALIAS",
+            name: "App 体育篮球",
+            mode: "SCAVENGE",
+            targets: [
+              {
+                id: "task-PE101-JXB_PE_ALIAS-JXB_PE_ALIAS-1",
+                courseCode: "PE101",
+                teachingClassId: "JXB_PE_ALIAS",
+                scopeId: "ROUND_1",
+                priority: 1,
+              },
+            ],
+          },
+        ],
+      }),
+    }),
+    env,
+  );
+  assert.equal(dedupeRes.status, 200);
+  const deduped = await dedupeRes.json();
+  assert.equal(deduped.tasks.length, 1, "Duplicate CLI & App tasks for same section must dedupe to 1 task");
+  assert.equal(deduped.tasks[0].id, "task-PE101-JXB_PE_ALIAS");
+  assert.equal(deduped.tasks[0].targets[0].outcome, "NEEDS_CONFIRMATION");
+  assert.equal(deduped.tasks[0].targets[0].confirmations, 1);
+  assert.equal(deduped.tasks[0].targets[0].resolvedSectionId, "DO_JXB_PE_999");
+
+  // Part 2: Write-boundary hard intercept when TWO tasks with different IDs & scopes exist in DO storage:
+  // Task 1 (`cli-auto-pe`): auto-scope + no teachingClassId (matched by teacher -> resolves to DO_JXB_PE_999)
+  // Task 2 (`task-PE101-JXB_PE_ALIAS`): explicit scope ROUND_1 + teachingClassId JXB_PE_ALIAS (same DO_JXB_PE_999!)
+  await harness.storage.put("v1:grab", {
+    running: false,
+    stopped: false,
+    stopReason: "",
+    pollIntervalSec: 2,
+    scavengeIntervalSec: 10,
+    maxAttemptsPerTarget: 0,
+    totalTicks: 0,
+    tasks: [
+      {
+        id: "cli-auto-pe",
+        name: "CLI 自动匹配篮球",
+        mode: "IMMEDIATE",
+        startAtEpochSeconds: null,
+        requireExactMatch: false,
+        enabled: true,
+        lastRunAtMs: null,
+        lastSummary: "排队待命",
+        targets: [
+          {
+            id: "cli-auto-1",
+            courseCode: "PE101",
+            courseName: "体育篮球",
+            teachingClassId: "",
+            scopeId: "",
+            teacher: "王老师",
+            timeSlot: "",
+            priority: 1,
+            outcome: "PENDING",
+            attempts: 0,
+            confirmations: 0,
+            resolvedSectionId: "",
+            lastMessage: "",
+            updatedAtMs: null,
+          },
+        ],
+      },
+      {
+        id: "task-PE101-JXB_PE_ALIAS",
+        name: "App 指定班篮球",
+        mode: "IMMEDIATE",
+        startAtEpochSeconds: null,
+        requireExactMatch: true,
+        enabled: true,
+        lastRunAtMs: null,
+        lastSummary: "排队待命",
+        targets: [
+          {
+            id: "app-alias-1",
+            courseCode: "PE101",
+            courseName: "体育篮球",
+            teachingClassId: "JXB_PE_ALIAS",
+            scopeId: "ROUND_1",
+            teacher: "王老师",
+            timeSlot: "",
+            priority: 1,
+            outcome: "PENDING",
+            attempts: 0,
+            confirmations: 0,
+            resolvedSectionId: "",
+            lastMessage: "",
+            updatedAtMs: null,
+          },
+        ],
+      },
+    ],
+    logs: [],
+  });
+  harness.evictAndRecreateVault();
+
+  // Tick 1: Task 1 times out -> NEEDS_CONFIRMATION (resolvedSectionId = DO_JXB_PE_999).
+  // Task 2 runs in the SAME tick -> resolves to DO_JXB_PE_999 -> write-boundary guard MUST abort before POST!
+  const stepRes = await worker.fetch(
+    new Request("https://worker.example.dev/v1/grab/start", {
+      method: "POST",
+      headers: authHdr,
+      body: JSON.stringify({ confirmed: true }),
+    }),
+    env,
+  );
+  assert.equal(stepRes.status, 200);
+  const afterTimeoutTick = await stepRes.json();
+  assert.equal(
+    selectSubmitHits,
+    1,
+    "Redline #3: Write-boundary guard must block duplicate selection POST for Task 2 in the SAME tick!",
+  );
+  assert.equal(afterTimeoutTick.tasks[0].targets[0].outcome, "NEEDS_CONFIRMATION");
+  assert.equal(afterTimeoutTick.tasks[0].targets[0].resolvedSectionId, "DO_JXB_PE_999");
+  assert.equal(afterTimeoutTick.tasks[1].targets[0].outcome, "NEEDS_CONFIRMATION");
+  assert.equal(afterTimeoutTick.tasks[1].targets[0].resolvedSectionId, "DO_JXB_PE_999");
+
+  // Tick 2: Read-only verification finds PE101 in chosen list -> Task 1 SUCCEEDED, Task 2 synced ALREADY_SELECTED, ZERO extra POSTs!
+  chosenIncludesPe = true;
+  virtualNow += 2000;
+  await harness.getVault().alarm();
+  const afterVerify = await (
+    await worker.fetch(new Request("https://worker.example.dev/v1/grab", { headers: authHdr }), env)
+  ).json();
+  assert.equal(selectSubmitHits, 1, "Still ZERO duplicate selection POSTs after verification");
+  assert.ok(chosenVerifyHits >= 1);
+  assert.equal(afterVerify.tasks[0].targets[0].outcome, "SUCCEEDED");
+  assert.equal(afterVerify.tasks[1].targets[0].outcome, "ALREADY_SELECTED");
+
+  // Part 3: Same-tick cross-task COMPLETED guard (Task 1 succeeds immediately -> Task 2 skips POST!)
+  selectSubmitHits = 0;
+  portalBehavior = "success";
+  await harness.storage.put("v1:grab", {
+    running: false,
+    stopped: false,
+    stopReason: "",
+    pollIntervalSec: 2,
+    scavengeIntervalSec: 10,
+    maxAttemptsPerTarget: 0,
+    totalTicks: 0,
+    tasks: [
+      {
+        id: "cli-pe-ok",
+        name: "CLI 篮球",
+        mode: "IMMEDIATE",
+        startAtEpochSeconds: null,
+        requireExactMatch: true,
+        enabled: true,
+        targets: [
+          {
+            id: "c1",
+            courseCode: "PE101",
+            teachingClassId: "JXB_PE_ALIAS",
+            scopeId: "",
+            priority: 1,
+            outcome: "PENDING",
+            attempts: 0,
+          },
+        ],
+      },
+      {
+        id: "app-pe-ok",
+        name: "App 篮球",
+        mode: "IMMEDIATE",
+        startAtEpochSeconds: null,
+        requireExactMatch: true,
+        enabled: true,
+        targets: [
+          {
+            id: "a1",
+            courseCode: "PE101",
+            teachingClassId: "JXB_PE_ALIAS",
+            scopeId: "ROUND_1",
+            priority: 1,
+            outcome: "PENDING",
+            attempts: 0,
+          },
+        ],
+      },
+    ],
+    logs: [],
+  });
+  harness.evictAndRecreateVault();
+
+  const okStartRes = await worker.fetch(
+    new Request("https://worker.example.dev/v1/grab/start", {
+      method: "POST",
+      headers: authHdr,
+      body: JSON.stringify({ confirmed: true }),
+    }),
+    env,
+  );
+  assert.equal(okStartRes.status, 200);
+  const okSnap = await okStartRes.json();
+  assert.equal(selectSubmitHits, 1, "Second duplicate task must not send redundant POST once first succeeds");
+  assert.equal(okSnap.tasks[0].targets[0].outcome, "SUCCEEDED");
+  assert.equal(okSnap.tasks[1].targets[0].outcome, "ALREADY_SELECTED");
+});

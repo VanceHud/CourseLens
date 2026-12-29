@@ -1220,6 +1220,11 @@ export class PortalSessionVault {
   async _handleUpdateGrabQueue(request, config) {
     await this._ensureHydrated(config);
     const body = await this._readJsonBody(request);
+    // Serialize queue mutations behind any in-flight tick so newly committed
+    // SUCCEEDED / NEEDS_CONFIRMATION outcomes are never lost or clobbered.
+    if (this._grabStepPromise) {
+      await this._grabStepPromise.catch(() => {});
+    }
     const nowMs = this._now();
     // Security Redline #2: Updating queue NEVER auto-starts write loop!
     this._grab = applyGrabQueueUpdate(this._grab, body, nowMs);
@@ -1239,8 +1244,11 @@ export class PortalSessionVault {
         400,
       );
     }
+    if (this._grabStepPromise) {
+      await this._grabStepPromise.catch(() => {});
+    }
     const nowMs = this._now();
-    if (Array.isArray(body.tasks)) {
+    if (Array.isArray(body.tasks) || (body.merge === true && Array.isArray(body.localTasks))) {
       this._grab = applyGrabQueueUpdate(this._grab, body, nowMs);
     }
     const runnable = (this._grab.tasks || []).filter((t) => t.enabled && !isGrabTaskDone(t));
@@ -1328,7 +1336,7 @@ export class PortalSessionVault {
             forceRefresh: true,
           });
         },
-        selectFn: async (target, task) => {
+        selectFn: async (target, task, { beforeWriteGuard } = {}) => {
           let meta;
           try {
             meta = await ensureReady();
@@ -1344,6 +1352,7 @@ export class PortalSessionVault {
             requireExactMatch: task.requireExactMatch,
             confirmed: true,
             sessionIsCurrent: () => this._vaultEpoch === tickEpoch,
+            beforeWriteGuard,
             effectiveBaseUrl: meta.effectiveBaseUrl,
             jar: this._jar,
             policy,
@@ -1366,6 +1375,7 @@ export class PortalSessionVault {
                 requireExactMatch: task.requireExactMatch,
                 confirmed: true,
                 sessionIsCurrent: () => this._vaultEpoch === tickEpoch,
+                beforeWriteGuard,
                 effectiveBaseUrl: meta.effectiveBaseUrl,
                 jar: this._jar,
                 policy,
@@ -1403,16 +1413,15 @@ export class PortalSessionVault {
       if (this._vaultEpoch !== tickEpoch) return;
 
       if (singleStepTaskId) {
-        // Merge updated single task back while preserving other tasks' `enabled` flags & global `running`.
-        const updatedSingle = advanced.tasks.find((t) => t.id === singleStepTaskId);
+        // Merge updated state back while preserving every task's original `enabled` flag & global `running`.
+        const origEnabledById = new Map(this._grab.tasks.map((t) => [t.id, t.enabled]));
         this._grab = {
           ...advanced,
           running: this._grab.running && !advanced.stopped,
-          tasks: this._grab.tasks.map((orig) =>
-            orig.id === singleStepTaskId && updatedSingle
-              ? { ...updatedSingle, enabled: orig.enabled }
-              : orig,
-          ),
+          tasks: advanced.tasks.map((t) => ({
+            ...t,
+            enabled: origEnabledById.has(t.id) ? origEnabledById.get(t.id) : t.enabled,
+          })),
         };
       } else {
         this._grab = advanced;

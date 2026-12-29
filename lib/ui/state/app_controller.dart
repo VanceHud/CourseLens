@@ -8883,9 +8883,9 @@ class AppController extends ChangeNotifier {
       (value) => isMutatingCloudState = value,
       clearError: true,
       () async {
-        List<Map<String, Object?>>? mergedTasksPayload;
+        CloudGrabMergeResult? mergedResult;
         if (syncLocalFirst && localTasks.isNotEmpty) {
-          // 启动前同步本机配置时同样先拉取云端最新任务并做合并，避免覆盖云端独有任务。
+          // 启动前同步本机配置时同样先拉取云端最新任务并做合并，发送 merge: true + localTasks 与兼容 tasks。
           try {
             final latestCloud = await WorkerSessionHttpEngine.fetchCloudGrab(
               workerBaseUrl: creds.workerUrl,
@@ -8893,10 +8893,10 @@ class AppController extends ChangeNotifier {
               client: _workerHttpClient,
             );
             cloudGrabSnapshot = latestCloud;
-            mergedTasksPayload = CloudGrabSnapshot.mergeLocalAndCloudTasks(
+            mergedResult = CloudGrabSnapshot.mergeLocalAndCloudTasks(
               localTasks: localTasks,
               cloudTasks: latestCloud.tasks,
-            ).tasksPayload;
+            );
           } on AcademicException catch (error) {
             lastError =
                 '启动云端抢课已中止：无法读取最新云端任务列表（${error.status.name}：${error.message}），已取消提交以防误删云端独有任务';
@@ -8915,7 +8915,9 @@ class AppController extends ChangeNotifier {
             workerBaseUrl: creds.workerUrl,
             apiKey: creds.apiKey,
             confirmed: true,
-            tasks: mergedTasksPayload,
+            merge: mergedResult != null,
+            localTasks: mergedResult?.localTasksPayload,
+            tasks: mergedResult?.tasksPayload,
             pollIntervalSec: pollIntervalSec,
             scavengeIntervalSec: scavengeIntervalSec,
             client: _workerHttpClient,

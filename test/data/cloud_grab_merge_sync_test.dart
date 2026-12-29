@@ -325,6 +325,134 @@ void main() {
         expect(physTarget['attempts'], 3);
       },
     );
+
+    test(
+      'deduplicates CLI and App tasks with different task.id pointing to same enrollment and inherits NEEDS_CONFIRMATION / SUCCEEDED',
+      () {
+        const cliMath = CloudGrabTaskView(
+          id: 'cli-MATH101',
+          taskId: 'grab:cli-MATH101',
+          name: 'CLI 高等数学',
+          mode: 'IMMEDIATE',
+          targets: <CloudGrabTargetView>[
+            CloudGrabTargetView(
+              id: 'cli-MATH101-S1-1',
+              courseCode: 'MATH101',
+              teachingClassId: 'S1',
+              scopeId: '',
+              resolvedSectionId: 'DO_S1',
+              outcome: 'NEEDS_CONFIRMATION',
+              attempts: 1,
+              confirmations: 2,
+              lastMessage: '超时待核实',
+            ),
+          ],
+        );
+        const cliAlreadyWon = CloudGrabTaskView(
+          id: 'cli-CS202',
+          taskId: 'grab:cli-CS202',
+          name: 'CLI 数据结构',
+          mode: 'IMMEDIATE',
+          targets: <CloudGrabTargetView>[
+            CloudGrabTargetView(
+              id: 'cli-CS202-C2-1',
+              courseCode: 'CS202',
+              teachingClassId: 'C2',
+              scopeId: 'auto',
+              resolvedSectionId: 'DO_C2',
+              outcome: 'SUCCEEDED',
+              attempts: 1,
+            ),
+          ],
+        );
+        const cloudOnlyPhysics = CloudGrabTaskView(
+          id: 'task-PHYS201-P1',
+          taskId: 'grab:task-PHYS201-P1',
+          name: '大学物理（仅云端）',
+          mode: 'SCAVENGE',
+          targets: <CloudGrabTargetView>[
+            CloudGrabTargetView(
+              id: 'p1',
+              courseCode: 'PHYS201',
+              teachingClassId: 'P1',
+              scopeId: 'ROUND_1',
+              outcome: 'NO_CAPACITY',
+              attempts: 3,
+            ),
+          ],
+        );
+
+        final appMath = GrabTask(
+          id: 'task-MATH101-S1',
+          name: '高等数学（01班）',
+          mode: GrabMode.SCHEDULED,
+          startAtEpochSeconds: 1800055555,
+          targets: const <GrabTarget>[
+            GrabTarget(
+              roundId: 'ROUND_1',
+              courseId: 'MATH101',
+              teachingClassId: 'S1',
+            ),
+          ],
+        );
+        final appCs = GrabTask(
+          id: 'task-CS202-C2',
+          name: '数据结构（02班）',
+          mode: GrabMode.IMMEDIATE,
+          targets: const <GrabTarget>[
+            GrabTarget(
+              roundId: 'ROUND_1',
+              courseId: 'CS202',
+              teachingClassId: 'C2',
+            ),
+          ],
+        );
+
+        final result = CloudGrabSnapshot.mergeLocalAndCloudTasks(
+          localTasks: <GrabTask>[appMath, appCs],
+          cloudTasks: const <CloudGrabTaskView>[
+            cliMath,
+            cliAlreadyWon,
+            cloudOnlyPhysics,
+          ],
+        );
+
+        // localTasksPayload contains only the 2 App tasks with protected states inherited
+        expect(result.localTasksPayload.length, 2);
+        expect(
+          result.localTasksPayload.map((t) => t['id']).toList(),
+          <String>['task-MATH101-S1', 'task-CS202-C2'],
+        );
+
+        // tasksPayload deduplicates cli-MATH101 and cli-CS202, leaving 3 total tasks (2 App + 1 cloud-only Physics)
+        expect(result.totalCount, 3);
+        expect(result.updatedCount, 2);
+        expect(result.addedCount, 0);
+        expect(result.preservedCloudOnlyCount, 1);
+        expect(
+          result.tasksPayload.map((t) => t['id']).toList(),
+          <String>['task-MATH101-S1', 'task-CS202-C2', 'task-PHYS201-P1'],
+        );
+
+        final mathTarget =
+            (result.tasksPayload[0]['targets'] as List<Object?>).single
+                as Map<String, Object?>;
+        expect(mathTarget['outcome'], 'NEEDS_CONFIRMATION');
+        expect(mathTarget['confirmations'], 2);
+        expect(mathTarget['resolvedSectionId'], 'DO_S1');
+
+        final csTarget =
+            (result.tasksPayload[1]['targets'] as List<Object?>).single
+                as Map<String, Object?>;
+        expect(csTarget['outcome'], 'SUCCEEDED');
+        expect(csTarget['resolvedSectionId'], 'DO_C2');
+
+        final payload = CloudGrabSnapshot.mergedQueuePayload(merged: result);
+        expect(payload['merge'], isTrue);
+        expect((payload['localTasks'] as List<Object?>).length, 2);
+        expect((payload['tasks'] as List<Object?>).length, 3);
+      },
+    );
   });
 
   group('AppController cloud grab merge sync & fail-closed abort guards', () {
@@ -561,7 +689,15 @@ void main() {
         final merged1 = await controller.syncLocalGrabQueueToCloud();
         expect(merged1, isNotNull);
         expect(putCount, 1);
+        expect(lastPutBody!['merge'], isTrue);
         expect(lastPutBody!['maxAttemptsPerTarget'], 80);
+
+        final sentLocalTasks1 = (lastPutBody!['localTasks'] as List<Object?>)
+            .cast<Map<String, Object?>>();
+        expect(
+          sentLocalTasks1.map((t) => t['id']).toList(),
+          <String>['task-MATH101-S1'],
+        );
 
         final sentTasks1 = (lastPutBody!['tasks'] as List<Object?>)
             .cast<Map<String, Object?>>();
@@ -616,11 +752,18 @@ void main() {
         expect(startCount, 0);
         expect(controller.lastError, contains('启动云端抢课已中止'));
 
-        // 6. When GET succeeds again, startCloudGrabConfirmed also sends merged list keeping Physics
+        // 6. When GET succeeds again, startCloudGrabConfirmed sends merge: true + localTasks + compatible tasks keeping Physics
         failGrabGet = false;
         final started = await controller.startCloudGrabConfirmed();
         expect(started, isNotNull);
         expect(startCount, 1);
+        expect(lastStartBody!['merge'], isTrue);
+        final startLocalTasks = (lastStartBody!['localTasks'] as List<Object?>)
+            .cast<Map<String, Object?>>();
+        expect(
+          startLocalTasks.map((t) => t['id']).toList(),
+          <String>['task-MATH101-S1', 'task-CHEM301-C1'],
+        );
         final startSentTasks = (lastStartBody!['tasks'] as List<Object?>)
             .cast<Map<String, Object?>>();
         expect(

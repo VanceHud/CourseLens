@@ -681,6 +681,7 @@ export async function submitZfGrabSelection({
   requireExactMatch = true,
   confirmed = false,
   sessionIsCurrent = () => true,
+  beforeWriteGuard = null,
   effectiveBaseUrl,
   jar,
   policy,
@@ -798,6 +799,39 @@ export async function submitZfGrabSelection({
   if (!sessionIsCurrent()) {
     return { status: "SESSION_EXPIRED", message: "会话已切换，选课未提交" };
   }
+
+  // Write-boundary cross-task guard: once the concrete scope + course + section IDs are resolved,
+  // verify no other task in the cloud queue already holds NEEDS_CONFIRMATION or SUCCEEDED/ALREADY_SELECTED
+  // for this exact enrollment before firing any HTTP selection POST (Security Redline #3).
+  if (typeof beforeWriteGuard === "function") {
+    const resolvedGuard = beforeWriteGuard({
+      scopeId: foundScope.id,
+      courseCode: foundOffer.id,
+      sectionIds: [
+        chosenSection.doJxbId,
+        chosenSection.jxbId,
+        chosenSection.id,
+        chosenSection.name,
+      ].filter(Boolean),
+    });
+    if (resolvedGuard?.kind === "NEEDS_CONFIRMATION") {
+      return {
+        status: "DUPLICATE_NEEDS_CONFIRMATION",
+        message: `同教学班在任务「${resolvedGuard.task.name}」存在超时未决写操作，写入边界已拦截重复选课 POST（红线 #3）`,
+        courseName: foundOffer.name,
+        sectionId: chosenSection.doJxbId,
+      };
+    }
+    if (resolvedGuard?.kind === "COMPLETED") {
+      return {
+        status: "DUPLICATE_ALREADY_SELECTED",
+        message: `同教学班已由任务「${resolvedGuard.task.name}」选入，写入边界已跳过重复选课 POST`,
+        courseName: foundOffer.name,
+        sectionId: chosenSection.doJxbId,
+      };
+    }
+  }
+
   try {
     const submitRes = await transport.request({
       method: "POST",
