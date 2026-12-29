@@ -8,9 +8,9 @@ on:
   workflow_dispatch:
 
 env:
-  FLUTTER_VERSION: "3.41.9"
+  FLUTTER_VERSION: "3.50.4"
   # Flutter >= 3.50.1 fixes multi-threaded Skwasm FreeType race/freeze under COOP/COEP (flutter/flutter#193695).
-  WEB_FLUTTER_VERSION: "3.50.2"
+  WEB_FLUTTER_VERSION: "3.50.4"
 
 jobs:
   analyze-and-test:

@@ -6,7 +6,7 @@ import 'package:courselens/data/courselens_data.dart';
 import 'package:courselens/main.dart';
 import 'package:courselens/ui/state/app_controller.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;

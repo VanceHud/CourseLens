@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// 间距、圆角与响应式断点设计令牌。
 abstract final class ShadMetrics {

@@ -1,13 +1,20 @@
+// The desktop plugins (window_manager 0.7.x, tray_manager 0.9.x,
+// launch_at_startup 0.6.x) moved to a nativeapi-based API. Their legacy.dart
+// entry points preserve the 0.5.x API surface used here; the legacy classes
+// are deprecated upstream and scheduled for removal. Migrating to the new
+// nativeapi API is tracked separately from this dependency upgrade.
+// ignore_for_file: deprecated_member_use
+
 import 'dart:async';
 import 'dart:io' show Platform;
 
 import 'package:flutter/widgets.dart'
     show Brightness, WidgetsBinding, WidgetsBindingObserver, debugPrint;
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
-import 'package:launch_at_startup/launch_at_startup.dart';
-import 'package:tray_manager/tray_manager.dart';
+import 'package:launch_at_startup/legacy.dart';
+import 'package:tray_manager/legacy.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
-import 'package:window_manager/window_manager.dart';
+import 'package:window_manager/legacy.dart';
 
 import 'residency_service.dart';
 

@@ -12,7 +12,7 @@ import 'package:courselens/ui/schedule/custom_course_sheet.dart';
 import 'package:courselens/ui/settings/settings_components.dart';
 import 'package:courselens/ui/settings/settings_screen.dart';
 import 'package:courselens/ui/state/app_controller.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';

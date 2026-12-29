@@ -9,7 +9,7 @@ import 'package:courselens/ui/core/active_tab_controller.dart';
 import 'package:courselens/ui/core/motion.dart';
 import 'package:courselens/ui/core/theme.dart';
 import 'package:courselens/ui/state/app_controller.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';

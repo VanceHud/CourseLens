@@ -1,7 +1,7 @@
 import 'dart:ui' show lerpDouble;
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// 外观材质与液态玻璃渲染偏好（五端统一液态玻璃体系）：
 /// - [auto]：全平台默认启用液态玻璃外观，并按运行环境自动渐进降级
