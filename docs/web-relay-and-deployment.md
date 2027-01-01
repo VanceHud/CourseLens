@@ -94,7 +94,7 @@ dart compile exe tools/relay_server.dart -o build/courselens_relay
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/VanceHud/CourseLens)
 
 点击上方按钮后，Cloudflare 会自动引导你连接 GitHub、Fork 仓库并创建启用 **Workers Builds** 的 Worker，按顺序执行 `npm run build` 与 `npm run deploy`。
-- 若环境未预装 Flutter（Cloudflare Workers Builds 默认 Ubuntu 24.04 x86_64 容器），[`tools/cf_workers_build.sh`](../tools/cf_workers_build.sh) 会自动按 `FLUTTER_VERSION`（默认 `3.50.2`，含上游多线程 Skwasm FreeType 竞态修复 `flutter/flutter#193695`）拉取官方 Linux x86_64 Flutter SDK，执行 `flutter build web --wasm --release --no-web-resources-cdn`，并调用 [`tools/optimize_web_build.mjs`](../tools/optimize_web_build.mjs) 裁剪未使用的 `Lucide100`–`Lucide600` 可变字重字体与无用移动端插件资源、复制 [`web/_headers`](../web/_headers)（启用 `COOP: same-origin` / `COEP: credentialless` 以激活多线程 Skwasm），同时维护 `build/web/.assetsignore` 过滤 `.DS_Store`、`.last_build_id`、`*.symbols` 与 `*.map`。
+- 若环境未预装 Flutter（Cloudflare Workers Builds 默认 Ubuntu 24.04 x86_64 容器），[`tools/cf_workers_build.sh`](../tools/cf_workers_build.sh) 会自动按 `FLUTTER_VERSION`（默认 `3.50.4`，含上游多线程 Skwasm FreeType 竞态修复 `flutter/flutter#193695`）拉取官方 Linux x86_64 Flutter SDK，执行 `flutter build web --wasm --release --no-web-resources-cdn`，并调用 [`tools/optimize_web_build.mjs`](../tools/optimize_web_build.mjs) 裁剪未使用的 `Lucide100`–`Lucide600` 可变字重字体与无用移动端插件资源、复制 [`web/_headers`](../web/_headers)（启用 `COOP: same-origin` / `COEP: credentialless` 以激活多线程 Skwasm），同时维护 `build/web/.assetsignore` 过滤 `.DS_Store`、`.last_build_id`、`*.symbols` 与 `*.map`。
 
 #### 路径 2：在现有 Worker 绑定 GitHub 自动更新 + 后台环境变量（Workers Builds）
 
@@ -112,7 +112,7 @@ dart compile exe tools/relay_server.dart -o build/courselens_relay
    | `CLOUDFLARE_WORKERS_DEV` | 否 | 随 `CLOUDFLARE_DOMAINS` | 设为 `"false"` 或 `"true"`，显式控制是否保留 `*.workers.dev` 子域。若你更习惯在 Dashboard **Domains & Routes** 手动绑定自定义域名（或自动生成的 Build Token 没有 Zone DNS 编辑权限），可**不填 `CLOUDFLARE_DOMAINS`**，仅设置 `CLOUDFLARE_WORKERS_DEV=false`。 |
    | `CLOUDFLARE_WORKER_NAME` | 否 | `courselens` | 覆盖 `wrangler.jsonc` 中的 `name`（若你在后台使用了其他 Worker 名称，需改为与后台 Worker 同名，或保持同名 `courselens`）。 |
    | `CLOUDFLARE_ACCOUNT_ID` | 否 | 自动注入 | 在 Workers Builds 中 Cloudflare 会自动注入所属账号，一般无需手动配置。 |
-   | `FLUTTER_VERSION` / `FLUTTER_CHANNEL` | 否 | `3.50.2` / `stable` | 自定义 Web 构建容器拉取的 Flutter SDK 版本与分支（CI 的 `analyze-and-test` 与四端原生构建使用 `3.41.9`）。 |
+   | `FLUTTER_VERSION` / `FLUTTER_CHANNEL` | 否 | `3.50.4` / `stable` | 自定义 Web 构建容器拉取的 Flutter SDK 版本与分支（CI 的 `analyze-and-test` 与四端原生构建同样使用 `3.50.4`）。 |
 
 3. 在 **Settings -> Variables and secrets**（运行时环境变量，受 `wrangler.jsonc` 的 `"keep_vars": true` 保护，自动部署不会清空）中配置：
    - `ALLOWED_HOSTS` 填写逗号分隔的教务与 SSO 来源，例如 `https://jwglxt.example.edu.cn,https://sso.example.edu.cn`。未配置时 `/v1/forward` 返回 `503`。

@@ -11,7 +11,7 @@ cd "${PROJECT_ROOT}"
 
 # Flutter >= 3.50.1 fixes upstream multi-threaded Skwasm FreeType race/freeze
 # under COOP/COEP cross-origin isolation (flutter/flutter#193695, #190039).
-FLUTTER_VERSION="${FLUTTER_VERSION:-3.50.2}"
+FLUTTER_VERSION="${FLUTTER_VERSION:-3.50.4}"
 FLUTTER_CHANNEL="${FLUTTER_CHANNEL:-stable}"
 FLUTTER_INSTALL_DIR="${FLUTTER_INSTALL_DIR:-$HOME/.local/flutter-${FLUTTER_VERSION}}"
 
@@ -26,7 +26,7 @@ ensure_flutter() {
     uname_s="$(uname -s)"
     uname_m="$(uname -m)"
     if [[ "${uname_s}" != "Linux" ]] || [[ "${uname_m}" != "x86_64" && "${uname_m}" != "amd64" ]]; then
-      echo "Flutter CLI not found on PATH and automatic SDK bootstrap only supports Linux x86_64 (detected ${uname_s}/${uname_m}). Please install Flutter >= 3.41.0." >&2
+      echo "Flutter CLI not found on PATH and automatic SDK bootstrap only supports Linux x86_64 (detected ${uname_s}/${uname_m}). Please install Flutter >= 3.50.0." >&2
       exit 1
     fi
 

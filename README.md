@@ -10,9 +10,9 @@
   <p>
     <a href="https://github.com/VanceHud/CourseLens/actions/workflows/build-all-platforms.yml"><img src="https://github.com/VanceHud/CourseLens/actions/workflows/build-all-platforms.yml/badge.svg" alt="Build All 5 Platforms" /></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT" /></a>
-    <img src="https://img.shields.io/badge/Version-1.2.6-1f6feb" alt="Version 1.2.6" />
-    <img src="https://img.shields.io/badge/Flutter-%3E%3D3.41.0-02569B?logo=flutter" alt="Flutter >= 3.41.0" />
-    <img src="https://img.shields.io/badge/Dart-%5E3.11.0-0175C2?logo=dart" alt="Dart ^3.11.0" />
+    <img src="https://img.shields.io/badge/Version-1.3.1-1f6feb" alt="Version 1.3.1" />
+    <img src="https://img.shields.io/badge/Flutter-%3E%3D3.50.0-02569B?logo=flutter" alt="Flutter >= 3.50.0" />
+    <img src="https://img.shields.io/badge/Dart-%5E3.14.0-0175C2?logo=dart" alt="Dart ^3.14.0" />
     <img src="https://img.shields.io/badge/Platforms-Web%20%7C%20Android%20%7C%20Windows%20%7C%20macOS%20%7C%20iOS-success" alt="Platforms" />
   </p>
 
@@ -91,8 +91,8 @@
 
 ### 环境要求
 
-- **Flutter SDK**：`>= 3.41.0`（CI 分析与原生构建固定 `3.41.9`；Web Wasm 构建固定 `3.50.2` 以启用多线程 Skwasm 竞态修复 `flutter/flutter#193695`）
-- **Dart SDK**：`^3.11.0`
+- **Flutter SDK**：`>= 3.50.0`（CI 分析、原生构建与 Web Wasm 构建统一固定 `3.50.4`，包含多线程 Skwasm 竞态修复 `flutter/flutter#193695`）
+- **Dart SDK**：`^3.14.0`
 - **Node.js**（可选，用于运行 Cloudflare Worker 单测与 Web 打包优化脚本）：`>= 22.19.0`（Wrangler 4.173+ 的启动最低版本）
 
 ### 安装依赖与运行测试

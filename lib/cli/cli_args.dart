@@ -225,7 +225,7 @@ class ParsedCliInvocation {
 class CliArgs {
   const CliArgs._();
 
-  static const String cliVersion = '1.3.0';
+  static const String cliVersion = '1.3.1';
 
   static const Set<String> validStores = <String>{
     'auto',
